@@ -140,7 +140,8 @@ export default {
       "deny": [
         "*--output*",
         "* --ext-diff*",
-        "* -o *"
+        "* -o *",
+        "*--no-index*"
       ]
     },
     "solus-prime": {
@@ -171,7 +172,10 @@ export default {
       "ask": [],
       "deny": [
         "*--fix*",
-        "*--output-file*"
+        "*-fix*",
+        "*-export-fixes*",
+        "*--output-file*",
+        "*--dump*"
       ]
     },
     "alchemist": {
@@ -190,8 +194,16 @@ export default {
     },
     "nexus-prime": {
       "allow": [
+        "arm-none-eabi-gcc *",
+        "arm-none-eabi-g++ *",
+        "arm-none-eabi-as *",
+        "arm-none-eabi-ar *",
+        "arm-none-eabi-ld *",
+        "arm-none-eabi-objcopy *",
+        "arm-none-eabi-objdump *",
         "arm-none-eabi-size *",
-        "arm-none-eabi-* *",
+        "arm-none-eabi-nm *",
+        "arm-none-eabi-readelf *",
         "lsusb*",
         "ls /dev/tty*",
         "cmake *",
@@ -202,9 +214,18 @@ export default {
         "docker --version"
       ],
       "ask": [
+        "arm-none-eabi-gdb*",
+        "make *flash*",
+        "make *upload*",
+        "make *deploy*",
+        "cmake *--target*flash*",
+        "cmake *--target*upload*",
+        "cmake *--target*deploy*",
         "docker build*",
         "docker compose build*",
-        "pio run -t upload*",
+        "pio run*-t upload*",
+        "pio run*--target*upload*",
+        "pio run*--upload-port*",
         "openocd *",
         "esptool*",
         "st-flash*",

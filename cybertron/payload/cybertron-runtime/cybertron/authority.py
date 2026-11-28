@@ -52,7 +52,7 @@ ROLE_AUTHORITY: dict[str, dict[str, Any]] = {
         "never": ("bash:git-write", "bash:git-push", "device", "deploy"),
     },
     "amalgamous": {
-        "atoms": ("read",),
+        "atoms": ("read", "glob", "grep"),
         "escalatable": (),
         "never": ("write", "edit", "bash", "task", "device", "deploy"),
     },
@@ -87,12 +87,13 @@ ROLE_AUTHORITY: dict[str, dict[str, Any]] = {
 }
 
 REVIEWER_ROLES = frozenset({"micronus-prime", "liege-maximo"})
-REVIEWER_DENY_PATTERNS = (
+SENSITIVE_READ_DENY_PATTERNS = (
     ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore",
     "*.jks", "id_rsa*", "id_ed25519*", ".ssh/**", ".aws/**",
     ".config/gcloud/**", ".npmrc", ".pypirc", ".netrc", ".docker/config.json",
     "kubeconfig*", "secrets/**", "**/secrets/**", "credentials*", ".git/**",
 )
+REVIEWER_DENY_PATTERNS = SENSITIVE_READ_DENY_PATTERNS
 
 
 class AuthorityRejected(ValueError):

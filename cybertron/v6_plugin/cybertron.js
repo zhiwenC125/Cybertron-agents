@@ -1,7 +1,7 @@
 import { Plugin } from '@opencode/plugin';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,27 @@ import { nativeDispatch, childSession, nativeToolStatus, childPermissionRules, s
 import shellPolicy from './shell_policy.mjs';
 
 const pluginDirectory = path.dirname(fileURLToPath(import.meta.url));
+const ENTRY_ROLES = new Set(['prima', 'thirteenth']);
+function binaryAvailable(command) {
+  if (!command || typeof command !== 'string') return false;
+  if (command.includes('/') || command.includes(path.sep)) {
+    try {
+      accessSync(command, fsConstants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const pathEnv = process.env.PATH || '';
+  for (const dir of pathEnv.split(path.delimiter)) {
+    if (!dir) continue;
+    try {
+      accessSync(path.join(dir, command), fsConstants.X_OK);
+      return true;
+    } catch { /* try next PATH entry */ }
+  }
+  return false;
+}
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const contentDigest = value => createHash('sha256').update(value, 'utf8').digest('hex');
 const globToRegExp = pattern => {
@@ -257,7 +278,8 @@ export default Plugin.define({
             source: { type: 'string' },
             done: { type: 'array', minItems: 1, items: { type: 'object', properties: {
             id: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,31}$' }, criterion: { type: 'string' },
-              evidence: { type: 'string', enum: ['artifact', 'test', 'review', 'receipt'] },
+              evidence: { type: 'string', enum: ['artifact', 'test', 'review', 'receipt'],
+                description: 'Use artifact ONLY for files actually written by a writing node; use review or receipt for read-only/unchanged checks (for example keeping tests untouched).' },
             }, required: ['id', 'criterion'], additionalProperties: false } },
             non_goals: { type: 'array', items: { type: 'string' } },
             forbidden_capabilities: { type: 'array', items: { type: 'string' } },
@@ -689,6 +711,10 @@ export default Plugin.define({
     });
     await ctx.tool.hook('execute.before', async event => {
       const childBinding = await ctx.storage.get(`child/${event.sessionID}`);
+      const actorRole = event.agent || (await ctx.session.get({ sessionID: event.sessionID }))?.agent;
+      if (shellPolicy.cybertronRoles.includes(actorRole) && !ENTRY_ROLES.has(actorRole) && !childBinding) {
+        throw new Error(`Cybertron: ${actorRole} cannot run directly without a Prima dispatch; switch to prima or thirteenth`);
+      }
       const boundRun = childBinding?.run_id || await ctx.storage.get(`run/${event.sessionID}`);
       const boundAccess = await ctx.storage.get(`access/${event.sessionID}`)
         || childBinding?.access_mode;
@@ -764,13 +790,13 @@ export default Plugin.define({
         }
       }
       if (['read', 'glob', 'grep'].includes(event.tool) &&
-          ['micronus-prime', 'liege-maximo'].includes(event.agent)) {
+          shellPolicy.cybertronRoles.includes(actorRole)) {
         const raw = event.input?.filePath ?? event.input?.path ?? event.input?.file
           ?? event.input?.pattern;
         const values = Array.isArray(raw) ? raw : [raw];
         for (const value of values)
           if (reviewerPathDenied(value))
-            throw new Error(`Cybertron: reviewer cannot read sensitive path: ${value}`);
+            throw new Error(`Cybertron: ${actorRole} cannot read sensitive path: ${value}`);
       }
       if (event.tool === 'shell' || event.tool === 'bash') {
         const role = event.agent || (await ctx.session.get({ sessionID: event.sessionID }))?.agent;
@@ -1039,6 +1065,14 @@ export default Plugin.define({
       }
       if (event.agent !== 'prima') {
         const parentRun = session.parentID && await ctx.storage.get(`run/${session.parentID}`);
+        if (!parentRun) {
+          for (const name of Object.keys(event.tools || {})) delete event.tools[name];
+          event.system.push({
+            type: 'text',
+            text: `Cybertron: 角色 "${event.agent}" 只能由 prima 在受控任务图中派发，不支持直接调用。请不要执行任务，请直接告知用户切回默认入口 prima（或按 Shift+Tab 切到 thirteenth 规划）。`,
+          });
+          return;
+        }
         let allowFencedShell = false;
         if (parentRun) {
           let binding;
@@ -1082,14 +1116,15 @@ export default Plugin.define({
             await ctx.storage.set(`bound/${event.sessionID}`, true);
           }
           const commands = shellPolicy.fencedShellCommands[event.agent];
-          allowFencedShell = Boolean(commands && binding.access_mode === 'workspace-write' &&
+          const availableCommands = commands ? commands.filter(argv => binaryAvailable(argv[0])) : [];
+          allowFencedShell = Boolean(availableCommands.length && binding.access_mode === 'workspace-write' &&
             !binding.check_target && ['task', 'review'].includes(binding.kind));
           if (commands) {
             delete event.tools.shell;
             delete event.tools.bash;
           }
           if (allowFencedShell) event.system.push({ type: 'text', text:
-            'Use cy_shell for this node. Allowed argv prefixes: ' + JSON.stringify(commands) });
+            'Use cy_shell for this node. Allowed argv prefixes: ' + JSON.stringify(availableCommands) });
           if (binding.check_target) {
             event.system.push({ type: 'text', text: `This node requires cy_check with target "${binding.check_target}". Run that tool once now and return its real receipt to Prima.` });
           } else if (binding.planned_verification && binding.kind === 'review') {

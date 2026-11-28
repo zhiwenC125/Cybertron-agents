@@ -51,7 +51,10 @@ class HostBridgeError(RuntimeError):
 class PlanValidationError(HostBridgeError):
     def __init__(self, findings: list[dict]) -> None:
         self.findings = findings
-        super().__init__("; ".join(finding["message"] for finding in findings))
+        super().__init__("; ".join(
+            f"{finding['node_id']}: {finding['message']}" if finding.get("node_id") else finding["message"]
+            for finding in findings
+        ))
 
 
 def _serialized(method):
@@ -1007,9 +1010,10 @@ class V6HostBridge:
                         add("warning", "check.tests_missing",
                             "Python test needs a discoverable suite when the task settles", node.node_id)
             if "scope_guard" not in node.verifiers or set(node.verifiers) - allowed:
-                add("blocking", "node.scope_guard",
-                    'use scope_guard and declare fixed checks on an eligible task or verify node',
-                    node.node_id)
+                invalid = sorted(set(node.verifiers) - allowed)
+                detail = (f"unsupported verifiers {invalid} for kind={node.kind!r}; "
+                          f"allowed={sorted(allowed)} and 'scope_guard' is required")
+                add("blocking", "node.scope_guard", detail, node.node_id)
             if node.kind == "verify" and node.capability == "accept":
                 dependencies = {other.node_id for other in graph.nodes.values()
                                 if node.node_id != other.node_id
@@ -1101,9 +1105,21 @@ class V6HostBridge:
                     or done.evidence == "review" and node.kind == "review"
                     for node in covered[done.id]
                 ):
-                    add("warning" if graph.adaptive_verification else "blocking",
-                        "intent.evidence", f"done criterion {done.id!r} needs an achievable "
-                        f"{done.evidence} receipt", covered[done.id][0].node_id)
+                    if done.evidence == "artifact":
+                        add("blocking", "intent.evidence",
+                            f"done criterion {done.id!r} with evidence='artifact' requires a writing node; "
+                            "for unchanged or read-only checks use evidence='review' or 'receipt' "
+                            "(and forbidden_paths)",
+                            covered[done.id][0].node_id)
+                    elif done.evidence == "review":
+                        add("blocking", "intent.evidence",
+                            f"done criterion {done.id!r} with evidence='review' requires a kind='review' node; "
+                            "otherwise use evidence='receipt'",
+                            covered[done.id][0].node_id)
+                    else:
+                        add("warning" if graph.adaptive_verification else "blocking",
+                            "intent.evidence", f"done criterion {done.id!r} needs an achievable "
+                            f"{done.evidence} receipt", covered[done.id][0].node_id)
             forbidden_capabilities = set(graph.intent.forbidden_capabilities)
             for node in graph.nodes.values():
                 if node.capability in forbidden_capabilities:
@@ -1309,6 +1325,21 @@ class V6HostBridge:
                                                "status": "waiting_for_tests",
                                                "test_authors": test_authors, "can_retry": False})
                         continue
+                    pending_writers = [
+                        other.node_id for other in graph.nodes.values()
+                        if other.node_id != node_id
+                        and status[other.node_id] in {"pending", "running"}
+                        and other.kind == "task"
+                        and other.write_scope
+                        and (other.capability.startswith("code.") or other.capability == "test.write")
+                        and sum(event["type"] == "dispatch.started" and event.get("node_id") == other.node_id
+                                for event in current_events) < other.budget["max_attempts"]
+                    ]
+                    if pending_writers:
+                        pending_checks.append({"node_id": node_id, "target": target,
+                                               "status": "waiting_for_writers",
+                                               "pending_writers": pending_writers, "can_retry": False})
+                        continue
                 latest = checks.get((node_id, target))
                 if latest is None or not latest.get("inline"):
                     pending_checks.append({"node_id": node_id, "target": target,
@@ -1355,7 +1386,8 @@ class V6HostBridge:
         full_review_required = graph.adaptive_verification and "review.l2.full" in required_gates
         if full_review_required:
             required_gates.discard("review.l2")
-        scope_producers = set(verification_scope["node_ids"] if verification_scope else ())
+        scope_producers = {node_id for node_id in (verification_scope["node_ids"] if verification_scope else ())
+                           if node_id in graph.nodes}
         ancestors = {node_id: set() for node_id in graph.nodes}
         if full_review_required:
             for producer in graph.nodes:
@@ -1419,10 +1451,10 @@ class V6HostBridge:
             waiting = set()
             for item in pending_checks:
                 node_id = item["node_id"]
-                authors = item.get("test_authors", ())
+                unblocked = (*item.get("test_authors", ()), *item.get("pending_writers", ()))
                 waiting.update(dependent for dependent in affected_subgraph(graph, node_id)
                                if dependent != node_id and not any(
-                                   author in affected_subgraph(graph, dependent) for author in authors))
+                                   target_id in affected_subgraph(graph, dependent) for target_id in unblocked))
             eligible.difference_update(waiting)
         if graph.adaptive_verification:
             for node in graph.nodes.values():
@@ -1601,7 +1633,8 @@ class V6HostBridge:
         elif feedback and (not ready or graph.planned_verification and not graph.adaptive_verification) and not any(
                 item["status"] == "pending" for item in pending_checks):
             failed = [{"node_id": item["node_id"], "target": item["target"], "status": item["status"]}
-                      for item in pending_checks if item["status"] not in {"pass", "pending", "waiting_for_tests"}]
+                      for item in pending_checks
+                      if item["status"] not in {"pass", "pending", "waiting_for_tests", "waiting_for_writers"}]
             next_actions = [{"tool": "subagent", "agent": "thirteenth", "reason": "replan the same run",
                              "run_id": run_id, "plan_revision": graph.revision,
                              **({"failed_checks": failed} if failed else {})}]
@@ -2432,6 +2465,28 @@ class V6HostBridge:
                     artifacts[expected_path] = existing.sha256
                     no_change = True
             wrong_content = artifacts.get(expected_path) != node.expected_content_sha256
+        elif (not artifacts and graph.adaptive_verification
+              and graph.access_mode == "workspace-write"
+              and node.write_scope and not node.external_scope and not node.requires
+              and not report.rejected_paths and not report.changed_paths
+              and all("*" not in path and "?" not in path
+                      and (entry := current_after.entries.get(path)) is not None
+                      and entry.kind == "file"
+                      for path in node.write_scope)):
+            prior_artifacts_match = any(
+                event.get("type") == "node.completed"
+                and all((event.get("artifacts") or {}).get(path) == current_after.entries[path].sha256
+                        for path in node.write_scope)
+                for event in all_events
+            )
+            covered_by_check = bool(set(node.verifiers) & CHECK_TARGETS.keys()) or any(
+                graph.nodes[dep].kind == "verify" and graph.nodes[dep].check_target
+                for dep in affected_subgraph(graph, node.node_id)
+            )
+            if prior_artifacts_match or covered_by_check:
+                for path in node.write_scope:
+                    artifacts[path] = current_after.entries[path].sha256
+                no_change = True
         rejection = next((event for event in reversed(all_events)
                           if event["type"] == "review.rejected" and event.get("call_id") == call_id), None)
         bound_check = next((event for event in reversed(all_events)

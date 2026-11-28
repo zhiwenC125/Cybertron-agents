@@ -52,6 +52,8 @@ test('plugin registers native hooks and rejects invalid dispatch visibly', async
           ? { agent: 'solus-prime', parentID: 'parent', permissions: sessionUpdates.at(-1)?.permissions }
         : sessionID === 'preplan-child'
           ? { agent: 'thirteenth', parentID: 'preplan-parent' }
+        : sessionID === 'direct-solus'
+          ? { agent: 'solus-prime' }
           : { agent: 'prima' },
       update: async value => sessionUpdates.push(value),
       switchModel: async () => undefined,
@@ -90,19 +92,40 @@ test('plugin registers native hooks and rejects invalid dispatch visibly', async
     { agent: 'prima', sessionID: 'resume-parent' })).content);
   assert.equal(resumed.run_id, preplan.run_id);
   assert.equal(storage.get('run/resume-parent'), preplan.run_id);
+  const directContext = { agent: 'solus-prime', sessionID: 'direct-solus',
+    tools: { read: {}, edit: {}, cy_shell: {} }, system: [] };
+  await sessionHooks.get('context')(directContext);
+  assert.deepEqual(Object.keys(directContext.tools), []);
+  assert.ok(directContext.system.some(item => /不支持直接调用/.test(item.text)));
+  await assert.rejects(toolHooks.get('execute.before')({ tool: 'edit', agent: 'solus-prime',
+    sessionID: 'direct-solus', input: { path: 'src/a.py' } }), /without a Prima dispatch/);
+  await assert.rejects(toolHooks.get('execute.before')({ tool: 'shell', agent: 'nexus-prime',
+    sessionID: 'direct-solus', input: { command: 'openocd -f board.cfg' } }), /without a Prima dispatch/);
+  await assert.rejects(toolHooks.get('execute.before')({ tool: 'read', agent: 'onyx-prime',
+    sessionID: 'direct-solus', input: { path: 'README.md' } }), /without a Prima dispatch/);
+
+  storage.set('child/bound-shell-child', {
+    run_id: preplan.run_id, call_id: 'shell-policy-call', node_id: 'n-shell',
+    write_scope: [], external_scope: [], access_mode: 'workspace-write',
+    parent_session_id: 'parent',
+  });
   const shell = async event => toolHooks.get('execute.before')(event);
-  await shell({ tool: 'shell', agent: 'vector-prime', sessionID: 'parent',
+  await shell({ tool: 'shell', agent: 'vector-prime', sessionID: 'bound-shell-child',
     input: { command: 'git show HEAD' } });
-  await assert.rejects(shell({ tool: 'shell', agent: 'vector-prime', sessionID: 'parent',
+  await assert.rejects(shell({ tool: 'shell', agent: 'vector-prime', sessionID: 'bound-shell-child',
     input: { command: 'git push' } }), /not allow-listed/);
-  await assert.rejects(shell({ tool: 'shell', agent: 'vector-prime', sessionID: 'parent',
+  await assert.rejects(shell({ tool: 'shell', agent: 'vector-prime', sessionID: 'bound-shell-child',
     input: { command: "sh -c 'rm -rf /'" } }), /not allow-listed/);
-  await assert.rejects(shell({ tool: 'shell', agent: 'micronus-prime', sessionID: 'parent',
+  await assert.rejects(shell({ tool: 'shell', agent: 'micronus-prime', sessionID: 'bound-shell-child',
     input: { command: 'make all' } }), /not allow-listed/);
-  await shell({ tool: 'shell', agent: 'nexus-prime', sessionID: 'parent',
+  await shell({ tool: 'shell', agent: 'nexus-prime', sessionID: 'bound-shell-child',
     input: { command: 'openocd -f board.cfg' } });
   await assert.rejects(shell({ tool: 'shell', agent: 'prima', sessionID: 'parent',
     input: { command: 'git status' } }), /no shell allow-list/);
+  await assert.rejects(shell({ tool: 'read', agent: 'solus-prime', sessionID: 'bound-shell-child',
+    input: { path: '.env' } }), /cannot read sensitive path/);
+  await assert.rejects(shell({ tool: 'read', agent: 'thirteenth', sessionID: 'preplan-child',
+    input: { path: '.env' } }), /cannot read sensitive path/);
   assert.deepEqual([...tools.keys()], ['cy_plan', 'cy_state', 'cy_runs', 'cy_resume',
     'cy_ask', 'cy_new_run', 'cy_escalate',
     'cy_templates', 'cy_capabilities', 'cy_metrics', 'cy_shell', 'cy_check', 'cy_verify', 'cy_delete', 'cy_review_reject']);
@@ -340,6 +363,8 @@ test('plugin registers native hooks and rejects invalid dispatch visibly', async
   await assert.rejects(tools.get('cy_shell').execute({ commands: [['make']] },
     { agent: 'solus-prime', sessionID: 'shell-child' }), /verified project child/);
   await assert.rejects(shell({ tool: 'shell', agent: 'solus-prime', sessionID: 'shell-child',
+    input: { command: 'make all' } }), /without a Prima dispatch/);
+  await assert.rejects(shell({ tool: 'shell', agent: 'solus-prime', sessionID: 'bound-shell-child',
     input: { command: 'make all' } }), /use cy_shell/);
   if (sandboxAvailable) {
     mkdirSync(path.join(project, 'src'));

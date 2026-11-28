@@ -65,13 +65,9 @@ def compile_opencode_v2_assets(target_dir: Path, *, include_feishu: bool = False
             f'color: "{prime.color}"\n'
             f"permissions:\n{perm_yaml_block}\n"
             f"---\n\n"
-            f"# {prime.cn_name} ({prime.en_name}) — 神器：{prime.artifact}\n"
-            f"- **所属生命周期阶段 (SDLC Stage)**: `{prime.sdlc_stage}`\n"
-            f"- **唯一专职领域 (Exclusive Domain)**: {prime.exclusive_domain}\n"
-            f"- **绝对禁止红线 (Strict Prohibitions)**: {prime.strict_prohibitions}\n"
-            f"- **标准输入契约 (Input Contract)**: {prime.input_contract}\n"
-            f"- **标准输出契约 (Output Contract)**: {prime.output_contract}\n"
-            f"- **飞书知识库角色**: {prime.feishu_wiki_role}\n\n"
+            f"# {prime.cn_name} ({prime.en_name} · `{prime.agent_id}`) — 神器：{prime.artifact}\n"
+            f"- **角色定位**：{prime.exclusive_domain}\n"
+            f"- **红线约束**：{prime.strict_prohibitions}\n\n"
             f"{prime.system_prompt}\n"
         )
         md_file = agents_dir / f"{prime.agent_id}.md"
