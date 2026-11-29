@@ -299,3 +299,9 @@ class V6PermissionTests(unittest.TestCase):
         self.assertEqual(amalgamous.verify_tool_call("edit", "src/a.py", "e")[0], PermissionEffect.DENY)
         self.assertEqual(amalgamous.verify_tool_call("subagent", "solus-prime", "s")[0],
                          PermissionEffect.DENY)
+
+    def test_dsh_roles_manifest_matches_registry(self):
+        from cybertron.exporters import dsh_roles_module
+        root = Path(__file__).resolve().parent.parent
+        manifest = (root / "cybertron" / "dsh_adapter" / "roles_manifest.mjs").read_text(encoding="utf-8")
+        self.assertEqual(manifest, dsh_roles_module())

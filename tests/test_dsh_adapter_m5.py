@@ -34,7 +34,7 @@ class DshAdapterBundleTests(unittest.TestCase):
         self.assertEqual(manifest["dsh"]["bundle"]["patch"], "./cordis.patch.yml")
         self.assertIn("./icon", manifest["exports"])
         self.assertIn("./locale/*.json", manifest["exports"])
-        for name in ("index.js", "bridge.js", "cordis.patch.yml", "docs"):
+        for name in ("index.js", "bridge.js", "roles_manifest.mjs", "cordis.patch.yml", "docs"):
             self.assertIn(name, manifest["files"])
         for locale in ("en", "zh"):
             meta = json.loads((BUNDLE / "locale" / f"{locale}.json").read_text())["meta"]
@@ -86,10 +86,10 @@ class DshAdapterBundleTests(unittest.TestCase):
         self.assertIn("from './bridge.js'", source)
         self.assertNotIn("@deepseek-ai/dsh-", source)
         self.assertNotIn("@deepseek-ai/dsh-", bridge_source)
-        self.assertIn("const defineTool = definition => definition", source)
+        self.assertIn("compileParameters(", source)
         for tool in EXPECTED_TOOLS:
             self.assertIn(f"name: '{tool}'", source)
-        for hook_ref in ("ctx.tools?.guard", "'tools/pre-execute'", "'tools/result'"):
+        for hook_ref in ("ctx.tools?.guard", "'tools/pre-execute'", "'subagent/start'", "'subagent/end'", "'tools/result'"):
             self.assertIn(hook_ref, source)
         self.assertIn("spawn(", bridge_source)
 

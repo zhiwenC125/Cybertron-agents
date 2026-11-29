@@ -1,15 +1,78 @@
 /**
- * Cybertron tools and Cordis governance hooks for DeepSeek Harness (DSH).
+ * Cybertron tools and 13-Prime Cordis governance hooks for DeepSeek Harness (DSH).
  *
- * The plugin stays self-contained without importing DSH internal packages so
- * profile/link-installed bundles load cleanly. It registers all 17 cy_*
- * kernel tools and opportunistically attaches `ctx.tools.guard`,
- * `tools/pre-execute`, `tools/result`, `ctx.approval`, and
- * `ctx.sandboxPolicy` when provided by the DSH runtime.
+ * Keeps zero DSH internal package imports so standalone bundles load cleanly,
+ * compiles every tool parameter DSL into strict JSON Schema before registration,
+ * enforces per-role cy_* tool admission via `when`, and dynamically injects the
+ * 13 Cybertron Primes' system prompts & tool restrictions on `subagent/start`.
  */
-import { callBridge, createDshGovernance, hostIdOf, jsonResult } from './bridge.js'
+import {
+  callBridge,
+  createDshGovernance,
+  getService,
+  hostIdOf,
+  jsonResult,
+  rolesManifest,
+} from './bridge.js'
 
-const defineTool = definition => definition
+function compilePropertySchema(spec) {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+    return { type: 'string' }
+  }
+  const out = {}
+  for (const key of ['type', 'description', 'title', 'enum', 'const', 'default', 'examples']) {
+    if (Object.hasOwn(spec, key) && spec[key] !== undefined) out[key] = spec[key]
+  }
+  if (out.type === 'array') {
+    out.items = spec.items ? compilePropertySchema(spec.items) : { type: 'string' }
+  } else if (out.type === 'object') {
+    out.additionalProperties = typeof spec.additionalProperties === 'boolean' ? spec.additionalProperties : true
+    if (spec.properties && typeof spec.properties === 'object' && !Array.isArray(spec.properties)) {
+      const compiled = compileParameters(spec.properties)
+      out.properties = compiled.properties
+      if (compiled.required) out.required = compiled.required
+    } else {
+      out.properties = {}
+    }
+  } else if (!out.type) {
+    out.type = 'string'
+  }
+  return out
+}
+
+export function compileParameters(paramMap = {}) {
+  if (paramMap && typeof paramMap === 'object' && paramMap.type === 'object' && paramMap.properties) {
+    const properties = {}
+    for (const [key, prop] of Object.entries(paramMap.properties)) {
+      properties[key] = compilePropertySchema(prop)
+    }
+    return {
+      type: 'object',
+      properties,
+      ...(Array.isArray(paramMap.required) && paramMap.required.length ? { required: [...paramMap.required] } : {}),
+      additionalProperties: typeof paramMap.additionalProperties === 'boolean' ? paramMap.additionalProperties : false,
+    }
+  }
+  const properties = {}
+  const required = []
+  for (const [key, prop] of Object.entries(paramMap || {})) {
+    if (prop && typeof prop === 'object' && prop.required === true) {
+      required.push(key)
+    }
+    properties[key] = compilePropertySchema(prop)
+  }
+  return {
+    type: 'object',
+    properties,
+    ...(required.length ? { required } : {}),
+    additionalProperties: false,
+  }
+}
+
+const defineTool = definition => ({
+  ...definition,
+  parameters: compileParameters(definition.parameters || {}),
+})
 
 export const name = 'cybertron-dsh'
 export const inject = ['tools', 'workingDirectory']
@@ -45,35 +108,59 @@ export function apply(ctx, config = {}) {
 
   const gov = createDshGovernance(ctx, projectOf, config)
 
+  const registerRoleTool = definition => {
+    const tool = defineTool(definition)
+    return ctx.tools.register(tool, {
+      when: ({ agent }) => gov.admitsCyTool(agent, tool.name),
+    })
+  }
+
+  const assertRoleAdmitted = (exec, toolName) => {
+    if (!gov.admitsCyTool(exec?.agent, toolName)) {
+      const role = gov.roleOfAgent(exec?.agent) || 'unknown'
+      if (toolName === 'cy_plan' && role === 'prima') {
+        throw new Error('Cybertron: role "prima" cannot invoke cy_plan directly; dispatch thirteenth via subagent(description="[thirteenth] plan", prompt=...)')
+      }
+      throw new Error(`Cybertron: role "${role}" is not permitted to invoke ${toolName}`)
+    }
+  }
+
   const resolveRunId = (args, exec) => {
-    const runId = args?.run_id || gov.getActiveRun(hostIdOf(exec))
-    if (!runId) throw new Error('No Cybertron run in this session; pass run_id or call cy_plan/cy_resume first')
+    const binding = gov.resolveChildBinding(exec)
+    const ownerId = binding?.parentSessionId || hostIdOf(exec)
+    const runId = args?.run_id || binding?.run_id || gov.getActiveRun(hostIdOf(exec)) || gov.getActiveRun(ownerId)
+    if (!runId) throw new Error('No Cybertron run in this session; pass run_id or dispatch thirteenth / call cy_resume first')
     return runId
   }
 
   // 1. cy_plan
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_plan',
-    description: 'Create or revise a validated Cybertron plan graph. Provide a JSON payload: '
-      + 'one of {"node": {...}}, {"nodes": [...]}, {"template_id": ..., "objective": ...}, '
-      + 'or {"operation": {...}} with "run_id". Supports custom code_roots/test_roots, '
-      + 'parallel write_scope worktree nodes, and supersedes_run_id.',
+    description: 'Create or revise a validated Cybertron plan graph (owned by thirteenth). Provide a JSON payload: '
+      + 'one of {"node": {...}}, {"nodes": [...]}, {"template": {...}}, {"template_id": ..., "objective": ...}, '
+      + 'or {"operation": {...}} with "run_id".',
     parameters: {
       payload: { type: 'string', required: true, description: 'JSON object describing the plan or one graph operation.' },
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_plan')
       const payload = parseObjectInput(args.payload, 'payload')
       const project = await projectOf(exec)
       const hostId = hostIdOf(exec)
+      const binding = gov.resolveChildBinding(exec)
+      const ownerId = binding?.parentSessionId || hostId
       let result
       if (payload.operation) {
-        const runId = payload.run_id || gov.getActiveRun(hostId)
+        const runId = payload.run_id || binding?.run_id || gov.getActiveRun(ownerId)
         if (typeof runId !== 'string' || !runId) throw new Error('operation requires run_id')
-        result = await callBridge('plan_op', project,
-          { run_id: runId, operation: payload.operation }, exec?.signal, config)
+        result = await callBridge('plan_op', project, {
+          run_id: runId,
+          operation: payload.operation,
+          planner_session_id: hostId,
+        }, exec?.signal, config)
       } else {
-        const supersede = gov.getPendingSupersede(hostId)
+        const supersede = gov.getPendingSupersede(ownerId) || binding?.supersede
         const supersedesRunId = payload.supersedes_run_id || supersede?.run_id
         const changeReason = payload.change_reason || supersede?.change_reason || ''
         if (supersede && !supersedesRunId) {
@@ -99,18 +186,21 @@ export function apply(ctx, config = {}) {
           slug: payload.slug,
           session_title: payload.session_title,
           gates: payload.gates,
-          host_session_id: hostId,
+          host_session_id: ownerId,
           host: 'dsh',
         }, exec?.signal, config)
-        gov.clearPendingSupersede(hostId)
+        gov.clearPendingSupersede(ownerId)
       }
-      if (result?.run_id) gov.setActiveRun(hostId, result.run_id)
+      if (result?.run_id) {
+        gov.setActiveRun(hostId, result.run_id)
+        if (ownerId !== hostId) gov.setActiveRun(ownerId, result.run_id)
+      }
       return jsonResult(result)
     },
-  }))
+  })
 
   // 2. cy_state
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_state',
     description: 'Read one Cybertron run ledger projection, including node status, ready nodes, pending_merges, milestone checkpoints, gates, and next_actions.',
     parameters: {
@@ -120,6 +210,7 @@ export function apply(ctx, config = {}) {
     },
     output: jsonOutput,
     async execute(args = {}, exec) {
+      assertRoleAdmitted(exec, 'cy_state')
       const runId = resolveRunId(args, exec)
       const project = await projectOf(exec)
       const state = await callBridge('state', project, {
@@ -130,21 +221,22 @@ export function apply(ctx, config = {}) {
       gov.setActiveRun(hostIdOf(exec), runId)
       return jsonResult(state)
     },
-  }))
+  })
 
   // 3. cy_runs
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_runs',
     description: 'List persisted Cybertron runs in this project, including status and next_actions.',
     parameters: {},
     output: jsonOutput,
     async execute(_args, exec) {
+      assertRoleAdmitted(exec, 'cy_runs')
       return jsonResult(await callBridge('runs', await projectOf(exec), {}, exec?.signal, config))
     },
-  }))
+  })
 
   // 4. cy_resume
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_resume',
     description: 'Adopt an existing persisted Cybertron run in the current session.',
     parameters: {
@@ -152,6 +244,7 @@ export function apply(ctx, config = {}) {
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_resume')
       if (typeof args.run_id !== 'string' || !args.run_id.trim()) {
         throw new Error('run_id must be a non-empty string')
       }
@@ -171,10 +264,10 @@ export function apply(ctx, config = {}) {
       gov.setActiveRun(hostId, state.run_id)
       return jsonResult(state)
     },
-  }))
+  })
 
   // 5. cy_new_run
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_new_run',
     description: 'Prepare to supersede the current unfinished run when the user changes requirements.',
     parameters: {
@@ -183,6 +276,7 @@ export function apply(ctx, config = {}) {
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_new_run')
       if (typeof args.change_reason !== 'string' || !args.change_reason.trim()) {
         throw new Error('change_reason is required')
       }
@@ -198,21 +292,22 @@ export function apply(ctx, config = {}) {
       })
       return jsonResult({ old_run_id: runId, status: 'ready_for_replacement_plan' })
     },
-  }))
+  })
 
   // 6. cy_capabilities
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_capabilities',
     description: 'List registered capability -> role mappings, available check targets, and effective write_roots.',
     parameters: {},
     output: jsonOutput,
     async execute(_args, exec) {
+      assertRoleAdmitted(exec, 'cy_capabilities')
       return jsonResult(await callBridge('planning_tools', await projectOf(exec), {}, exec?.signal, config))
     },
-  }))
+  })
 
   // 7. cy_ask
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_ask',
     description: 'Request formal human confirmation via DSH native approval card (when available) and approve any pending cy_escalate grant request.',
     parameters: {
@@ -221,6 +316,7 @@ export function apply(ctx, config = {}) {
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_ask')
       if (typeof args.question !== 'string' || !args.question.trim()) {
         throw new Error('question is required')
       }
@@ -273,24 +369,25 @@ export function apply(ctx, config = {}) {
       }, exec?.signal, config)
       return jsonResult({ ...result, approval: 'unavailable' })
     },
-  }))
+  })
 
   // 8. cy_escalate
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_escalate',
-    description: 'Request a capability grant for one node (e.g. pkg.install, vcs.write, vcs.push, device, deploy, external.write, dangerous.confirm). Follow with cy_ask when DSH native approval is available.',
+    description: 'Request a capability grant for one node (e.g. pkg.install, vcs.write, vcs.push, device, deploy, external.write, dangerous.confirm). Follow with cy_ask for human approval.',
     parameters: {
       run_id: { type: 'string', description: 'Cybertron run id.' },
       node_id: { type: 'string', required: true, description: 'Node that needs the grant, or * for dangerous.confirm.' },
       kind: { type: 'string', required: true, description: 'Grant kind.' },
-      scope: { type: 'object', description: 'Grant scope.' },
-      constraints: { type: 'object', description: 'Grant constraints.' },
-      reason: { type: 'string' },
-      ttl_seconds: { type: 'number' },
+      scope: { type: 'object', additionalProperties: true, description: 'Grant scope.' },
+      constraints: { type: 'object', additionalProperties: true, description: 'Grant constraints.' },
+      reason: { type: 'string', description: 'Human-readable justification.' },
+      ttl_seconds: { type: 'number', description: 'Optional grant TTL in seconds.' },
       mode: { type: 'string', description: 'once, run, or standing.' },
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_escalate')
       const runId = resolveRunId(args, exec)
       const project = await projectOf(exec)
       const result = await callBridge('grant_request', project, {
@@ -308,10 +405,10 @@ export function apply(ctx, config = {}) {
       }
       return jsonResult(result)
     },
-  }))
+  })
 
   // 9. cy_check
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_check',
     description: 'Run a fixed lint/build/test/sim or project-configured named check target (e.g. test:api, typecheck) in an isolated copy.',
     parameters: {
@@ -321,6 +418,7 @@ export function apply(ctx, config = {}) {
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_check')
       if (!CHECK_TARGET_RE.test(String(args.target || ''))) {
         throw new Error(`Invalid check target: ${args.target}`)
       }
@@ -347,14 +445,19 @@ export function apply(ctx, config = {}) {
         node_id: args.node_id,
       }, exec?.signal, config))
     },
-  }))
+  })
 
   // 10. cy_shell
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_shell',
     description: 'Run role-approved software commands in a disposable project copy for a bound workspace-write child session.',
     parameters: {
-      commands: { type: 'array', required: true, description: 'List of argv arrays (1..4 commands).' },
+      commands: {
+        type: 'array',
+        required: true,
+        items: { type: 'array', items: { type: 'string' } },
+        description: 'List of argv arrays (1..4 commands).',
+      },
       cwd: { type: 'string', description: 'Project-relative working directory. Defaults to ".".' },
       run_id: { type: 'string', description: 'Optional explicit run id.' },
       call_id: { type: 'string', description: 'Optional explicit call id.' },
@@ -363,12 +466,13 @@ export function apply(ctx, config = {}) {
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_shell')
       const binding = gov.resolveChildBinding(exec)
       if (binding) await gov.ensureChildBound(binding, exec?.signal)
       const runId = binding?.run_id || resolveRunId(args, exec)
       const callId = binding?.call_id || args.call_id
       const childSessionId = binding?.child_session_id || args.child_session_id || hostIdOf(exec)
-      const role = binding?.role || args.role || exec?.agent?.role || exec?.agent?.name
+      const role = binding?.role || args.role || gov.roleOfAgent(exec?.agent)
       if (!callId || !role) {
         throw new Error('cy_shell requires an active bound child dispatch')
       }
@@ -381,10 +485,10 @@ export function apply(ctx, config = {}) {
         cwd: args.cwd || '.',
       }, exec?.signal, config))
     },
-  }))
+  })
 
   // 11. cy_verify
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_verify',
     description: 'Record independent acceptance findings (megatronus) against bound evidence.',
     parameters: {
@@ -396,6 +500,7 @@ export function apply(ctx, config = {}) {
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_verify')
       const binding = gov.resolveChildBinding(exec)
       if (binding) await gov.ensureChildBound(binding, exec?.signal)
       const runId = binding?.run_id || resolveRunId(args, exec)
@@ -410,12 +515,12 @@ export function apply(ctx, config = {}) {
         findings: args.findings,
       }, exec?.signal, config))
     },
-  }))
+  })
 
   // 12. cy_review_reject
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_review_reject',
-    description: 'Record a blocking L2 review rejection against a direct producer node.',
+    description: 'Record a blocking L2 review rejection against a direct producer node (liege-maximo).',
     parameters: {
       affected_node_id: { type: 'string', required: true, description: 'Producer node id to reject.' },
       diagnostic: { type: 'string', required: true, description: 'Blocking diagnostic.' },
@@ -426,6 +531,7 @@ export function apply(ctx, config = {}) {
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_review_reject')
       const binding = gov.resolveChildBinding(exec)
       if (binding) await gov.ensureChildBound(binding, exec?.signal)
       const runId = binding?.run_id || resolveRunId(args, exec)
@@ -442,10 +548,10 @@ export function apply(ctx, config = {}) {
         diagnostic: args.diagnostic,
       }, exec?.signal, config))
     },
-  }))
+  })
 
   // 13. cy_delete
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_delete',
     description: 'Delete one path declared in a node write_scope; enforces dangerous.confirm human grant.',
     parameters: {
@@ -455,6 +561,7 @@ export function apply(ctx, config = {}) {
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_delete')
       const binding = gov.resolveChildBinding(exec)
       const runId = binding?.run_id || resolveRunId(args, exec)
       const nodeId = binding?.node_id || args.node_id
@@ -465,37 +572,39 @@ export function apply(ctx, config = {}) {
         path: args.path,
       }, exec?.signal, config)
       if (result.status === 'needs_grant') {
-        throw new Error('Cybertron: dangerous.confirm grant required; call cy_escalate(kind=dangerous.confirm, node_id=...) then cy_ask')
+        throw new Error('Cybertron: dangerous.confirm grant required; ask Prima to call cy_escalate(kind=dangerous.confirm, node_id=...) then cy_ask')
       }
       return jsonResult(result)
     },
-  }))
+  })
 
   // 14. cy_templates
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_templates',
     description: 'List learned plan templates distilled from completed runs.',
     parameters: {},
     output: jsonOutput,
     async execute(_args, exec) {
+      assertRoleAdmitted(exec, 'cy_templates')
       return jsonResult(await callBridge('templates', await projectOf(exec), {}, exec?.signal, config))
     },
-  }))
+  })
 
   // 15. cy_metrics
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_metrics',
     description: 'Read the Cybertron metrics panel, or one run projection when run_id is given.',
     parameters: { run_id: { type: 'string', description: 'Optional Cybertron run id.' } },
     output: jsonOutput,
     async execute(args = {}, exec) {
+      assertRoleAdmitted(exec, 'cy_metrics')
       return jsonResult(await callBridge('metrics', await projectOf(exec),
         { run_id: args.run_id }, exec?.signal, config))
     },
-  }))
+  })
 
   // 16. cy_worktree_merge
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_worktree_merge',
     description: 'Open an MR/PR approval card for a completed parallel worktree branch. Approved merges and cleans up the worktree; rejected preserves the branch for manual merge.',
     parameters: {
@@ -504,6 +613,7 @@ export function apply(ctx, config = {}) {
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_worktree_merge')
       const runId = resolveRunId(args, exec)
       const project = await projectOf(exec)
       const state = await callBridge('state', project, { run_id: runId }, exec?.signal, config)
@@ -528,35 +638,56 @@ export function apply(ctx, config = {}) {
       }, exec?.signal, config)
       return jsonResult(result)
     },
-  }))
+  })
 
   // 17. cy_milestone
-  ctx.tools.register(defineTool({
+  registerRoleTool({
     name: 'cy_milestone',
     description: 'Manage multi-run milestones and prepare or record approved vector-prime Git checkpoints.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['create', 'list', 'status', 'attach_run', 'prepare_checkpoint', 'record_checkpoint'] },
-      milestone_id: { type: 'string' },
-      title: { type: 'string' },
-      goal: { type: 'string' },
-      stages: { type: 'array' },
-      stage_id: { type: 'string' },
-      run_id: { type: 'string' },
-      status: { type: 'string', enum: ['created', 'skipped', 'rejected'] },
-      commit_sha: { type: 'string' },
-      tag: { type: 'string' },
-      checkpoint_run_id: { type: 'string' },
+      action: { type: 'string', required: true, enum: ['create', 'list', 'status', 'attach_run', 'prepare_checkpoint', 'record_checkpoint'], description: 'Milestone operation.' },
+      milestone_id: { type: 'string', description: 'Milestone identifier (lowercase slug).' },
+      title: { type: 'string', description: 'Milestone title.' },
+      goal: { type: 'string', description: 'Milestone goal summary.' },
+      stages: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Ordered stage objects with stage_id, title, depends_on.' },
+      stage_id: { type: 'string', description: 'Target stage identifier.' },
+      run_id: { type: 'string', description: 'Run identifier to attach to a stage.' },
+      status: { type: 'string', enum: ['created', 'skipped', 'rejected'], description: 'Recorded checkpoint status.' },
+      commit_sha: { type: 'string', description: 'Checkpoint git commit SHA.' },
+      tag: { type: 'string', description: 'Checkpoint git tag.' },
+      checkpoint_run_id: { type: 'string', description: 'Run id that executed the checkpoint.' },
     },
     output: jsonOutput,
     async execute(args, exec) {
+      assertRoleAdmitted(exec, 'cy_milestone')
       const project = await projectOf(exec)
       return jsonResult(await callBridge('milestone', project, args, exec?.signal, config))
     },
-  }))
+  })
 
-  // Wire Cordis runtime governance hooks opportunistically when provided by DSH.
+  // Inject authoritative 13-role capability catalog summary into Prima's context.
+  getService(ctx, 'systemPrompt')?.context?.({
+    name: 'cybertron:roles-directory',
+    order: 220,
+    interpolate: false,
+    text: ({ agent }) => {
+      if (gov.roleOfAgent(agent) !== 'prima') return ''
+      const roster = rolesManifest.roleIds
+        .filter(id => id !== 'prima')
+        .map(id => {
+          const r = rolesManifest.roles[id]
+          return `- \`${r.id}\`（${r.cnName}）: ${r.description}`
+        })
+        .join('\n')
+      return `Cybertron 十三天尊分工目录（仅存在一个 Cybertron 预设；调用 subagent 时自动注入对应天尊人设与工具边界）：\n${roster}`
+    },
+  })
+
+  // Wire Cordis runtime governance & lifecycle hooks opportunistically.
   ctx.tools?.guard?.(exec => gov.guard(exec))
   ctx.on?.('tools/pre-execute', (exec, next) => gov.preExecute(exec, next))
-  const eventBus = typeof ctx.events?.on === 'function' ? ctx.events : (typeof ctx.on === 'function' ? ctx : null)
+  ctx.on?.('subagent/start', info => gov.onSubagentStart(info))
+  ctx.on?.('subagent/end', info => gov.onSubagentEnd(info))
+  const eventBus = typeof ctx.on === 'function' ? ctx : (typeof ctx.events?.on === 'function' ? ctx.events : null)
   eventBus?.on?.('tools/result', (exec, result) => gov.onToolResult(exec, result))
 }

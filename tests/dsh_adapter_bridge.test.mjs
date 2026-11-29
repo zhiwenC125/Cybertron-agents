@@ -375,3 +375,261 @@ test('dsh Cordis guard and subagent hooks enforce scopes, isolate parallel git w
     rmSync(project, { recursive: true, force: true })
   }
 })
+
+test('all 17 registered cy_* tools emit strict DSH-compatible JSON Schemas', () => {
+  const registered = []
+  const ctx = {
+    tools: { register: (tool, opts) => registered.push({ tool, opts }) },
+    workingDirectory: { ensure: async () => process.cwd() },
+  }
+  apply(ctx, { python: process.execPath })
+  assert.equal(registered.length, 17)
+
+  const checkNode = (node, loc) => {
+    assert.equal(typeof node, 'object', `${loc} must be an object`)
+    assert.ok(typeof node.type === 'string' && node.type.length > 0, `${loc}.type must be a non-empty string`)
+    assert.equal(Object.hasOwn(node, 'required') && typeof node.required === 'boolean', false,
+      `${loc} must not retain boolean required keyword`)
+    if (node.type === 'object') {
+      assert.equal(typeof node.properties, 'object', `${loc}.properties must be an object`)
+      assert.equal(typeof node.additionalProperties, 'boolean', `${loc}.additionalProperties must be a boolean`)
+      if (node.required !== undefined) {
+        assert.ok(Array.isArray(node.required), `${loc}.required must be string[]`)
+        for (const reqKey of node.required) {
+          assert.ok(Object.hasOwn(node.properties, reqKey), `${loc}.required names missing key ${reqKey}`)
+        }
+      }
+      for (const [k, child] of Object.entries(node.properties)) {
+        checkNode(child, `${loc}.properties.${k}`)
+      }
+    } else if (node.type === 'array') {
+      assert.equal(typeof node.items, 'object', `${loc}.items must be declared on array`)
+      checkNode(node.items, `${loc}.items`)
+    }
+  }
+
+  for (const { tool, opts } of registered) {
+    assert.equal(typeof opts?.when, 'function', `${tool.name} should register role when-predicate`)
+    const params = tool.parameters
+    assert.equal(params.type, 'object', `${tool.name}.parameters must be an object schema`)
+    assert.equal(Object.hasOwn(params, 'title'), false,
+      `${tool.name}.parameters must not leak parameter "title" to root JSON Schema`)
+    checkNode(params, `${tool.name}.parameters`)
+  }
+
+  const milestone = registered.find(r => r.tool.name === 'cy_milestone').tool
+  assert.equal(milestone.parameters.properties.title.type, 'string')
+  assert.equal(milestone.parameters.properties.stages.items.type, 'object')
+  assert.equal(milestone.parameters.properties.stages.items.additionalProperties, true)
+})
+
+test('single Cybertron preset dynamically orchestrates thirteenth and specialist primes via subagent/start and subagent/end', async () => {
+  const project = mkdtempSync(path.join(os.tmpdir(), 'cybertron-dsh-13primes-'))
+  try {
+    const git = (...args) => spawnSync('git', args, { cwd: project, encoding: 'utf8' })
+    assert.equal(git('init').status, 0)
+    assert.equal(git('config', 'user.name', 'Tester').status, 0)
+    assert.equal(git('config', 'user.email', 'tester@example.com').status, 0)
+    mkdirSync(path.join(project, 'src'))
+    writeFileSync(path.join(project, 'src', 'a.py'), 'A = 1\n')
+    writeFileSync(path.join(project, 'src', 'b.py'), 'B = 1\n')
+    mkdirSync(path.join(project, '.cybertron', 'knowledge'), { recursive: true })
+    writeFileSync(path.join(project, '.cybertron', 'knowledge', 'index.md'), '# Knowledge\n- src/: modules\n')
+    assert.equal(git('add', '.').status, 0)
+    assert.equal(git('commit', '-m', 'init').status, 0)
+
+    const registered = new Map()
+    const guards = []
+    const preHooks = []
+    const lifecycleListeners = new Map()
+    const agents = new Map()
+    const childWorkdirs = new Map()
+    const childPrompts = new Map()
+    const childRestrictions = new Map()
+    const writableRoots = []
+
+    const createFakeAgent = (id, sessionHeader) => {
+      const restrictable = new Set(['read', 'write', 'edit', 'apply_patch', 'bash', 'pwsh', 'glob', 'grep', 'subagent'])
+      const agent = {
+        id,
+        session: { id, header: sessionHeader },
+        options: { subagentDepth: sessionHeader.delegationDepth || 0 },
+        ctx: {
+          systemPrompt: {
+            section: sec => childPrompts.set(id, sec),
+          },
+          workingDirectory: {
+            set: async (_child, dir) => { childWorkdirs.set(id, dir) },
+          },
+          tools: {
+            view: () => ({ restrictableNames: restrictable }),
+            restrict: filter => childRestrictions.set(id, filter),
+          },
+        },
+      }
+      agents.set(id, agent)
+      return agent
+    }
+
+    const ctx = {
+      tools: {
+        register: (tool, opts) => registered.set(tool.name, { tool, opts }),
+        guard: fn => guards.push(fn),
+      },
+      workingDirectory: { ensure: async () => project },
+      agents: { get: id => agents.get(id) },
+      sandboxPolicy: { registerWritableRoot: async (s, dir) => writableRoots.push({ session: s?.id, dir }) },
+      approval: { request: async () => 'allowed-once' },
+      on: (name, fn) => {
+        if (name === 'tools/pre-execute') preHooks.push(fn)
+        else if (name.startsWith('subagent/')) {
+          const list = lifecycleListeners.get(name) || []
+          list.push(fn)
+          lifecycleListeners.set(name, list)
+        }
+      },
+    }
+    apply(ctx, { python: 'python3' })
+
+    const emitLifecycle = async (name, info) => {
+      for (const fn of lifecycleListeners.get(name) || []) await fn(info)
+    }
+
+    const primaAgent = createFakeAgent('lead-ses', { id: 'lead-ses', delegationDepth: 0 })
+    // Prima cannot see or invoke cy_plan, cannot read source directly, cannot edit directly.
+    assert.equal(registered.get('cy_plan').opts.when({ agent: primaAgent }), false)
+    assert.equal(registered.get('cy_state').opts.when({ agent: primaAgent }), true)
+    await assert.rejects(
+      registered.get('cy_plan').tool.execute({ payload: '{}' }, { agent: primaAgent }),
+      /dispatch thirteenth/,
+    )
+    assert.match(guards[0]({ name: 'read', agent: primaAgent, arguments: { path: 'src/a.py' } }), /prima cannot read/)
+
+    // 1. Prima dispatches thirteenth planner with frozen DSH arguments.
+    const planDispatchExec = {
+      name: 'subagent',
+      callId: 'plan-call-1',
+      agent: primaAgent,
+      arguments: Object.freeze({ name: 'thirteenth', description: '[thirteenth] plan', prompt: 'Plan parallel edit' }),
+    }
+    const planPre = await preHooks[0](planDispatchExec, async () => ({ kind: 'allow' }))
+    assert.equal(planPre.kind, 'allow')
+    const thirteenthAgent = createFakeAgent('child-planner', {
+      id: 'child-planner', parentSession: 'lead-ses', delegationDepth: 1,
+    })
+    await emitLifecycle('subagent/start', { id: 'child-planner', parentSessionId: 'lead-ses' })
+    // Thirteenth gets real persona + knowledge excerpt + tools restriction + cy_plan visibility!
+    assert.match(childPrompts.get('child-planner').text, /第十三天尊/)
+    assert.match(childPrompts.get('child-planner').text, /Knowledge/)
+    assert.ok(childRestrictions.get('child-planner').deny.includes('write'))
+    assert.ok(childRestrictions.get('child-planner').deny.includes('bash'))
+    assert.equal(registered.get('cy_plan').opts.when({ agent: thirteenthAgent }), true)
+    assert.equal(registered.get('cy_ask').opts.when({ agent: thirteenthAgent }), false)
+
+    const plan = JSON.parse(await registered.get('cy_plan').tool.execute({
+      payload: JSON.stringify({
+        nodes: [
+          { node_id: 'w1', kind: 'task', capability: 'code.write', role: 'solus-prime',
+            objective: 'Edit a.py', write_scope: ['src/a.py'], acceptance: ['a updated'], verifiers: ['scope_guard'] },
+          { node_id: 'w2', kind: 'task', capability: 'code.write', role: 'solus-prime',
+            objective: 'Edit b.py', write_scope: ['src/b.py'], acceptance: ['b updated'], verifiers: ['scope_guard'] },
+        ],
+        objective: 'Parallel refactor',
+      }),
+    }, { agent: thirteenthAgent }))
+    assert.equal(plan.status, 'ready')
+    await emitLifecycle('subagent/end', { id: 'child-planner', parentSessionId: 'lead-ses', stopReason: 'completed' })
+
+    // 2. Prima sees the run created by thirteenth and dispatches both solus-prime nodes asynchronously.
+    const state = JSON.parse(await registered.get('cy_state').tool.execute({}, { agent: primaAgent }))
+    assert.equal(state.ready_nodes.length, 2)
+
+    for (const [idx, node] of plan.nodes.entries()) {
+      const childId = `child-solus-${idx}`
+      const exec = {
+        name: 'subagent',
+        callId: `solus-call-${idx}`,
+        agent: primaAgent,
+        arguments: Object.freeze({ name: `solus-${idx}`, description: node.card, prompt: node.objective }),
+      }
+      const pre = await preHooks[0](exec, async () => ({ kind: 'allow' }))
+      assert.equal(pre.kind, 'allow')
+      assert.ok(exec.arguments.cwd, 'worktree cwd re-attached even when input arguments were frozen')
+      const wtDir = exec.arguments.cwd
+
+      const solusAgent = createFakeAgent(childId, {
+        id: childId, parentSession: 'lead-ses', cwd: wtDir, delegationDepth: 1,
+      })
+      await emitLifecycle('subagent/start', { id: childId, parentSessionId: 'lead-ses' })
+      assert.match(childPrompts.get(childId).text, /赛天骄|Solus Prime/)
+      assert.ok(childRestrictions.get(childId).deny.includes('bash'))
+      assert.ok(!childRestrictions.get(childId).deny.includes('edit'))
+      assert.equal(childWorkdirs.get(childId), wtDir)
+      assert.ok(writableRoots.some(r => r.session === childId && r.dir === wtDir))
+      assert.equal(registered.get('cy_shell').opts.when({ agent: solusAgent }), true)
+      assert.equal(registered.get('cy_plan').opts.when({ agent: solusAgent }), false)
+      assert.equal(guards[0]({ name: 'edit', agent: solusAgent, arguments: { path: node.write_scope[0] } }), undefined)
+      assert.match(guards[0]({ name: 'bash', agent: solusAgent, arguments: { command: 'npm test' } }), /must use cy_shell/)
+
+      writeFileSync(path.join(wtDir, node.write_scope[0]), `${node.node_id} = 2\n`)
+      await emitLifecycle('subagent/end', { id: childId, parentSessionId: 'lead-ses', stopReason: 'completed' })
+    }
+
+    const afterState = JSON.parse(await registered.get('cy_state').tool.execute({}, { agent: primaAgent }))
+    assert.equal(afterState.pending_merges.length, 2)
+    const merged = JSON.parse(await registered.get('cy_worktree_merge').tool.execute(
+      { node_id: 'w1' }, { agent: primaAgent }))
+    assert.equal(merged.merge_result.status, 'merged')
+    assert.equal(readFileSync(path.join(project, 'src', 'a.py'), 'utf8'), 'w1 = 2\n')
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+  }
+})
+
+test('apply and lifecycle hooks never touch uninjected Cordis ctx properties', async () => {
+  const project = mkdtempSync(path.join(os.tmpdir(), 'cybertron-dsh-cordis-strict-'))
+  try {
+    const tools = new Map()
+    const hooks = new Map()
+    const allowedProps = new Set(['tools', 'workingDirectory', 'on', 'get'])
+    const rawCtx = {
+      tools: { register: tool => tools.set(tool.name, tool), guard: () => {} },
+      workingDirectory: { ensure: async () => project },
+      on: (name, fn) => hooks.set(name, fn),
+      get: () => undefined,
+    }
+    const strictCtx = new Proxy(rawCtx, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && !allowedProps.has(prop)) {
+          throw new Error(`cannot get property "${prop}" without inject`)
+        }
+        return Reflect.get(target, prop, receiver)
+      },
+    })
+
+    // Must not throw when loading under Cordis strict property proxy.
+    apply(strictCtx, { python: 'python3' })
+    assert.equal(tools.size, 17)
+
+    const primaExec = { agent: { id: 'strict-prima' } }
+    const plan = JSON.parse(await tools.get('cy_plan').execute({
+      payload: JSON.stringify({ node: NODE, objective: 'Strict Cordis test' }),
+    }, primaExec))
+
+    const asked = JSON.parse(await tools.get('cy_ask').execute({ question: 'Continue?' }, primaExec))
+    assert.equal(asked.approval, 'unavailable')
+
+    const subExec = {
+      name: 'subagent',
+      callId: 'strict-call-1',
+      agent: primaExec.agent,
+      arguments: Object.freeze({ description: plan.nodes[0].card }),
+    }
+    const pre = await hooks.get('tools/pre-execute')(subExec, async () => ({ kind: 'allow' }))
+    assert.equal(pre.kind, 'allow')
+    await hooks.get('subagent/start')({ id: 'strict-child-1', parentSessionId: 'strict-prima' })
+    assert.ok(plan.run_id)
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+  }
+})
