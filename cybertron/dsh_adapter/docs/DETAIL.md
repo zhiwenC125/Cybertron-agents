@@ -1,51 +1,61 @@
 # Cybertron for DeepSeek Harness
 
-This bundle adds a `Cybertron` agent preset to DeepSeek Harness. The preset
-mounts the `cy_*` tools backed by the deterministic Cybertron kernel in the
-current working directory. Installing the bundle does not make `cy_*` tools
-available to other presets or sessions.
+This bundle adds a `Cybertron` agent preset to DeepSeek Harness (DSH). The
+preset mounts all 17 `cy_*` tools backed by the deterministic Cybertron Python
+kernel and wires DSH Cordis governance hooks when those host services are
+available. Installing the bundle does not leak `cy_*` tools or hooks into
+other DSH presets or sessions.
 
-## What it provides
+## Tools Provided (17 `cy_*` Tools)
 
 | Tool | Purpose |
 | --- | --- |
-| `cy_plan` | Create a validated plan graph, seed one from a learned template, or apply one revisioned graph operation. |
-| `cy_state` | Read the run ledger projection: node status, ready nodes, gates, repair feedback. |
-| `cy_ask` | Record a human question on the run; refused during an active dispatch. |
-| `cy_escalate` | Request a capability grant for a node; DSH has no approval card in this bundle, so the host must approve it. |
-| `cy_check` | Run an isolated lint/build/test/sim target for one node; the kernel verifies the node is ready or active. |
-| `cy_templates` | List templates distilled from fully completed runs. |
-| `cy_metrics` | Read the project metrics panel or one run projection. |
+| `cy_plan` | Create a validated plan graph, reuse a learned template, apply one revisioned graph op, or supersede a prior run. |
+| `cy_state` | Read the run ledger projection: node status, ready nodes, `pending_merges`, milestone checkpoint hints, gates, and `next_actions`. |
+| `cy_runs` | List persisted Cybertron runs in this project for cross-session recovery. |
+| `cy_resume` | Adopt a persisted Cybertron run in the current DSH session. |
+| `cy_new_run` | Mark the current non-terminal run to be superseded on the next `cy_plan`. |
+| `cy_capabilities` | Inspect capability-to-role mappings, verification targets, and `.cybertron/project.json` effective write roots. |
+| `cy_ask` | Trigger DSH's native approval card (`ctx.approval.request`) when available and approve/deny any pending `cy_escalate` grant request. |
+| `cy_escalate` | Request a capability grant (`pkg.install`, `vcs.write`, `vcs.push`, `device`, `deploy`, `external.write`, `dangerous.confirm`, etc.). |
+| `cy_check` | Run an isolated built-in (`lint`, `build`, `test`, `sim`) or custom `.cybertron/project.json` check target (`test:api`, `typecheck`, etc.). |
+| `cy_shell` | Execute role-allow-listed software commands inside an isolated macOS sandbox copy for a bound `workspace-write` child dispatch. |
+| `cy_verify` | Record independent acceptance findings (`megatronus`) against bound evidence. |
+| `cy_review_reject` | Record a blocking L2 review rejection against a direct producer node. |
+| `cy_delete` | Delete one declared `write_scope` path guarded by a `dangerous.confirm` human grant. |
+| `cy_templates` | List learned plan templates distilled from completed runs. |
+| `cy_metrics` | Read the project metrics panel or one run's detailed metrics. |
+| `cy_worktree_merge` | Open DSH's native approval card for a completed parallel worktree branch; approved merges and cleans up, declined keeps the branch intact. |
+| `cy_milestone` | Manage multi-run milestones (`create`, `list`, `status`, `attach_run`, `prepare_checkpoint`, `record_checkpoint`) and `vector-prime` checkpoints. |
 
-The kernel owns state and evidence. The model proposes plans and graph
-operations; invalid capabilities, roles, write scopes, dependencies, and
-stale revisions are rejected by the kernel, not by prompt text.
+## DSH Cordis Hooks & Governance Alignment
 
-## Requirements
+When loaded inside DSH (`@local/cybertron-dsh`), the bundle opportunistically
+attaches to verified DSH host services while maintaining zero static imports of
+`@deepseek-ai/dsh-*`:
 
-- The bundle resolves the Python kernel from its packaged sibling
-  (`cybertron-runtime`) or a linked checkout; the target project does not need
-  to contain the Cybertron source. Set the `python` config field to a different
-  interpreter when needed, and `PYTHONPATH` is composed automatically.
-- A native subagent provider is composed in the profile. The preset declares a
-  `subagent` tool but does not supply the provider.
-- Escalation follows the host: this bundle does not issue its own approvals.
-  Outside-project writes use DSH's session `SandboxMode` and the tool-level
-  `sandbox_permissions` one-shot retry, gated by DSH's approval seam. Cybertron
-  records artifact hashes only; it never asks the user itself under DSH.
-- Dispatch binding for DSH child sessions (per-node write scope and verified
-  child receipts) is not implemented by this bundle yet. Until it is, treat
-  the DSH adapter as planning and ledger access, not as a fully governed
-  second host. The OpenCode host remains the one with native dispatch binding.
-- Grant approval is not wired into this bundle: `cy_escalate` creates the
-  request, but DSH has no approval card here. The host must approve it through
-  the bridge or an external flow before dispatch.
-- The DSH preset is a single `prima` persona, so it keeps `cy_plan` for
-  compatibility. The OpenCode 13-role composition splits plan authorship to
-  `thirteenth` and dispatch to `prima`; DSH does not yet expose that split.
-- `cy_check` under DSH requires an explicit `node_id`; the kernel verifies the
-  node is ready or active, but without child-session binding this is a weaker
-  provenance than OpenCode's `call_id`-derived node binding.
+1. **`ctx.tools.guard` (post-policy pre-dispatch guard)**:
+   - Denies sensitive path reads (`read`, `glob`, `grep`, `view_file`, `list_dir`) matching `.env*`, private keys, `.ssh/**`, `.aws/**`, `.git/**`, etc.
+   - Prevents direct orchestrator bypass: blocks direct file writes/deletes and direct shell execution from the root `prima` session.
+   - Protects `.git/**`, `.opencode/**`, `opencode.jsonc`, `.cybertron/{runs,templates,worktrees,milestones,project.json}`, and `cybertron/registry.py`.
+   - Enforces `read-only` access mode, worktree containment, and `write_scope` globs on bound child sessions.
+2. **`tools/pre-execute` & `tools/result` (subagent dispatch lifecycle)**:
+   - Parses Cybertron node cards (`[node_id] capability | write_scope`) on `subagent` calls, invokes Python kernel `before` / `bind` / `after` / `finish`, injects `cwd = worktree_path` for isolated parallel writers, and registers writable worktree roots via `ctx.sandboxPolicy.registerWritableRoot` when present.
+   - Runs `gate_tool` and `danger-full-access` `intercept` checks on bound child writes and shell invocations.
+3. **`ctx.approval.request` (native DSH approval card)**:
+   - `cy_ask` maps `'allowed-once'` to `approval.granted` + `grant_approve(..., via='dsh.approval')`, and `'rejected'`/`'cancelled'` to `grant_deny`.
+   - `cy_worktree_merge` refuses to merge if `approval` is unavailable, merges on `'allowed-once'`, and preserves the branch on `'rejected'`/`'cancelled'`.
+
+## Host Alignment & Boundaries (OpenCode V2 vs DSH)
+
+| Capability | OpenCode V2 (`cybertron.js`) | DeepSeek Harness (`cybertron/dsh_adapter`) |
+| --- | --- | --- |
+| 17 `cy_*` tools | Registered (`cy_plan` restricted to `thirteenth`) | Registered on the `Cybertron` preset (`cy_plan` held by single `prima` persona) |
+| Agent split | Separate `prima` (dispatch) and `thirteenth` (planner) sessions + 11 specialist subagent configs | Single `Cybertron` preset (`prima` plans and dispatches `subagent` using kernel role rules; prompt explicitly forbids claiming a split `thirteenth` session) |
+| Anti-direct-bypass & protected paths | Enforced via `tool.execute.before`, `session.hook('context')`, and `opencode.jsonc` rules | Enforced via `ctx.tools.guard` + `tools/pre-execute`; subagents do not receive Cybertron-only `opencode` agent files |
+| Parallel `git worktree` isolation & `cy_shell` | Full `worktree_path` rewrite, `childPermissionRules`, and `cy_shell` (`host='opencode'`) | `cwd = worktree_path` injection, `ctx.sandboxPolicy.registerWritableRoot`, `guard` containment, and `cy_shell` (`host='dsh'`) |
+| Native approval cards | `ctx.permission.assert` (`cy_ask`, `cy_worktree_merge`, exact external single-file writes) | `ctx.approval.request` (`cy_ask` + `grant_approve`, `cy_worktree_merge`); if a DSH host profile lacks `approval`, `cy_worktree_merge` fails closed and `cy_ask` records an unapproved `human.requested` |
+| External single-file `external_scope` exact-content `kernel-receipt` | Exact per-file `permission.hook('evaluate')` state machine | Governed by DSH `SandboxMode` (`sandbox_permissions`); `evidence_level` stays `'host-approved'` for external writes |
 
 ## Install
 

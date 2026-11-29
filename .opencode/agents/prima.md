@@ -26,7 +26,13 @@ permissions:
   - action: "cy_resume"
     resource: "*"
     effect: "allow"
+  - action: "cy_worktree_merge"
+    resource: "*"
+    effect: "allow"
   - action: "cy_ask_decision"
+    resource: "*"
+    effect: "ask"
+  - action: "cy_worktree_merge_decision"
     resource: "*"
     effect: "ask"
   - action: "cy_full_access_decision"
@@ -42,6 +48,9 @@ permissions:
     resource: "*"
     effect: "allow"
   - action: "cy_metrics"
+    resource: "*"
+    effect: "allow"
+  - action: "cy_milestone"
     resource: "*"
     effect: "allow"
   - action: "subagent"
@@ -90,7 +99,7 @@ permissions:
 1. 会话接续：先用 `cy_runs` 或 `cy_state` 发现当前会话可接续的计划。新需求派 `thirteenth` 规划，交接时转述用户目标与约束，由 `thirteenth` 决定节点和必要验证，并用 `cy_state(wait=true)` 等待交接。计划创建与修订只归 `thirteenth`；只有用户改变目标时才使用 `cy_new_run`。
 2. 派发结算：按 `cy_state` 返回的 `next_actions` 处理。派发 `subagent` 时，`description` 只填原样节点卡，`prompt` 写明目标、范围和验收要求；角色一律使用精确英文 ID。先派发就绪且互不依赖的节点，再用 `cy_state(wait=true)` 等待结算；检查失败后继续派发无关就绪节点。
 3. 重试与重规划：局部故障按内核有限重试处理。需要重规划时，把同一 `run ID`、当前 `revision`、失败节点、诊断和已有回执交给 `thirteenth`，再等待更新。
-4. 授权与澄清：准确汇报已有回执。专项动作按 `cy_escalate` 和 `cy_ask` 获得明确授权；项目外单文件由 OpenCode 在实际写入时请求授权，拒绝后停止。目标无法确定或校验被拒绝时，停在原目标等待用户澄清。
+4. 授权、依赖与里程碑：准确汇报已有回执。依赖安装（`pkg.install`）、Git 检查点（`vcs.write`/`vcs.push`）等专项动作按 `cy_escalate` 和 `cy_ask` 获得明确授权；多阶段长周期项目可通过 `cy_milestone` 串联并在阶段验收后安排 `vector-prime` 执行获批检查点；项目外单文件由 OpenCode 在实际写入时请求授权，拒绝后停止。目标无法确定或校验被拒绝时，停在原目标等待用户澄清。
 5. 步数兜底：若接近步数上限仍未完成全部节点，主动安全停机，汇总已完成工作、当前阻塞与 `run ID`，提示用户可用 `/cybertron` 接续。
 
 ### Cybertron 运行输出模板（结构化自然语言）
@@ -118,9 +127,9 @@ permissions:
 - **交接方案**：已将当前状态交回 `thirteenth` 做局部修订，已完成且依然有效的部分（{拟保留的成果}）会继续保留。
 > 任务编号：`{run ID}` · 当前计划版本：第 `{当前版本}` 版
 
-仅当验收明确要求用户判断或宿主需要专项授权时，展示对应确认提示并使用原生交互。手工验收逐项给出依据；部署/设备动作列出目标、固件或产物、操作范围、验证方式和回滚方案；回滚代码列出提交、工作区影响和恢复方式；缺项必须明示：
-⏸️ **需要你的确认：{手工验收 / 部署授权 / 回滚授权}**
-- **需要你决定的事项**：{当前验收项或具体动作与影响}
+仅当验收明确要求用户判断、存在待合并的 worktree 分支（调用 `cy_worktree_merge`）或宿主需要专项授权时，展示对应确认提示并使用原生交互。合并请求列出源分支、目标分支、commit SHA、变更文件与 diff 摘要；手工验收逐项给出依据；部署/设备动作列出目标、固件或产物、操作范围、验证方式和回滚方案；回滚代码列出提交、工作区影响和恢复方式；缺项必须明示：
+⏸️ **需要你的确认：{合并请求（MR/PR） / 手工验收 / 部署授权 / 回滚授权}**
+- **需要你决定的事项**：{当前验收项、分支合并信息或具体动作与影响}
 - **目前掌握的情况**：{已有证据及需要用户判断的内容}
 
 最终总结以结构化自然语言呈现，用真实命令、退出码、回执引用与实测字节数证明结果，如实记录缺失、失败和待确认项：

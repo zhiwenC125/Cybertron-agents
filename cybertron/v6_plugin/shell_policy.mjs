@@ -33,6 +33,27 @@ export default {
         "ruff",
         "format",
         "--check"
+      ],
+      [
+        "go",
+        "build"
+      ],
+      [
+        "go",
+        "vet"
+      ],
+      [
+        "cargo",
+        "check"
+      ],
+      [
+        "tsc",
+        "--noEmit"
+      ],
+      [
+        "npx",
+        "tsc",
+        "--noEmit"
       ]
     ],
     "micronus-prime": [
@@ -59,6 +80,30 @@ export default {
       ],
       [
         "cppcheck"
+      ],
+      [
+        "tsc",
+        "--noEmit"
+      ],
+      [
+        "npx",
+        "tsc",
+        "--noEmit"
+      ],
+      [
+        "go",
+        "vet"
+      ],
+      [
+        "cargo",
+        "clippy"
+      ],
+      [
+        "cargo",
+        "check"
+      ],
+      [
+        "eslint"
       ]
     ],
     "alchemist": [
@@ -83,8 +128,28 @@ export default {
         "test"
       ],
       [
+        "cargo",
+        "check"
+      ],
+      [
         "node",
         "--test"
+      ],
+      [
+        "go",
+        "test"
+      ],
+      [
+        "npm",
+        "test"
+      ],
+      [
+        "pnpm",
+        "test"
+      ],
+      [
+        "yarn",
+        "test"
       ]
     ],
     "nexus-prime": [
@@ -106,6 +171,28 @@ export default {
       [
         "cargo",
         "build"
+      ],
+      [
+        "cargo",
+        "check"
+      ],
+      [
+        "go",
+        "build"
+      ],
+      [
+        "npm",
+        "run",
+        "build"
+      ],
+      [
+        "pnpm",
+        "run",
+        "build"
+      ],
+      [
+        "tsc",
+        "--noEmit"
       ]
     ]
   },
@@ -230,7 +317,22 @@ export default {
         "esptool*",
         "st-flash*",
         "ssh *",
-        "scp *"
+        "scp *",
+        "pip install *",
+        "pip3 install *",
+        "python3 -m pip install *",
+        "uv add *",
+        "uv sync*",
+        "npm install*",
+        "npm ci*",
+        "pnpm install*",
+        "pnpm add *",
+        "yarn install*",
+        "yarn add *",
+        "cargo add *",
+        "cargo fetch*",
+        "go get *",
+        "go mod tidy*"
       ],
       "deny": []
     }

@@ -45,7 +45,17 @@
           "effect": "allow"
         },
         {
+          "action": "cy_worktree_merge",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
           "action": "cy_ask_decision",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "cy_worktree_merge_decision",
           "resource": "*",
           "effect": "ask"
         },
@@ -71,6 +81,11 @@
         },
         {
           "action": "cy_metrics",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "cy_milestone",
           "resource": "*",
           "effect": "allow"
         },
@@ -312,6 +327,226 @@
           "action": "read",
           "resource": ".git/**",
           "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".git/**",
+          "effect": "deny"
         }
       ]
     },
@@ -454,6 +689,226 @@
         },
         {
           "action": "read",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
           "resource": ".git/**",
           "effect": "deny"
         }
@@ -779,6 +1234,226 @@
           "action": "read",
           "resource": ".git/**",
           "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".git/**",
+          "effect": "deny"
         }
       ]
     },
@@ -796,6 +1471,16 @@
         },
         {
           "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
           "resource": "*",
           "effect": "allow"
         },
@@ -1008,6 +1693,226 @@
           "action": "read",
           "resource": ".git/**",
           "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".git/**",
+          "effect": "deny"
         }
       ]
     },
@@ -1150,6 +2055,226 @@
         },
         {
           "action": "read",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
           "resource": ".git/**",
           "effect": "deny"
         }
@@ -1371,6 +2496,226 @@
           "action": "read",
           "resource": ".git/**",
           "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".git/**",
+          "effect": "deny"
         }
       ]
     },
@@ -1520,6 +2865,226 @@
           "action": "read",
           "resource": ".git/**",
           "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".git/**",
+          "effect": "deny"
         }
       ]
     },
@@ -1537,6 +3102,16 @@
         },
         {
           "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
           "resource": "*",
           "effect": "allow"
         },
@@ -1734,11 +3309,231 @@
           "action": "read",
           "resource": ".git/**",
           "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".git/**",
+          "effect": "deny"
         }
       ]
     },
     "nexus-prime": {
-      "description": "[合体天] 负责构建、打包、部署执行和结果处理，实体和远程动作使用专项授权。",
+      "description": "[合体天] 负责构建、受控依赖管理、打包、部署执行和结果处理，依赖安装与实体/远程动作使用专项授权。",
       "mode": "subagent",
       "model": "deepseek/deepseek-flash",
       "steps": 14,
@@ -1751,6 +3546,16 @@
         },
         {
           "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
           "resource": "*",
           "effect": "allow"
         },
@@ -1777,6 +3582,56 @@
         {
           "action": "edit",
           "resource": "platformio.ini",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "pyproject.toml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "requirements*.txt",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "package.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "package-lock.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "pnpm-lock.yaml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "yarn.lock",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "Cargo.toml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "Cargo.lock",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "go.mod",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "go.sum",
           "effect": "allow"
         },
         {
@@ -1965,6 +3820,81 @@
           "effect": "ask"
         },
         {
+          "action": "shell",
+          "resource": "pip install *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "pip3 install *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "python3 -m pip install *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "uv add *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "uv sync*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "npm install*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "npm ci*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "pnpm install*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "pnpm add *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "yarn install*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "yarn add *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "cargo add *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "cargo fetch*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "go get *",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "go mod tidy*",
+          "effect": "ask"
+        },
+        {
           "action": "feishu_mcp_healthcheck*",
           "resource": "*",
           "effect": "allow"
@@ -2096,6 +4026,226 @@
         },
         {
           "action": "read",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
           "resource": ".git/**",
           "effect": "deny"
         }
@@ -2298,6 +4448,11 @@
           "effect": "allow"
         },
         {
+          "action": "cy_milestone",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
           "action": "subagent",
           "resource": "*",
           "effect": "deny"
@@ -2409,6 +4564,226 @@
         },
         {
           "action": "read",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.key",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.pfx",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_rsa*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "id_ed25519*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".ssh/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".aws/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".config/gcloud/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".npmrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".pypirc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".netrc",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": ".docker/config.json",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "kubeconfig*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "**/secrets/**",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
+          "resource": "credentials*",
+          "effect": "deny"
+        },
+        {
+          "action": "grep",
           "resource": ".git/**",
           "effect": "deny"
         }

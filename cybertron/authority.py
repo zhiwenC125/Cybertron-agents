@@ -15,13 +15,13 @@ from .grants import GRANT_KINDS
 ROLE_AUTHORITY: dict[str, dict[str, Any]] = {
     "prima": {
         "atoms": ("task", "cy_state", "cy_ask", "cy_escalate",
-                  "question", "cy_templates", "cy_metrics"),
+                  "cy_worktree_merge", "cy_milestone", "question", "cy_templates", "cy_metrics"),
         "escalatable": (),
         "never": ("read", "write", "edit", "bash", "cy_plan"),
     },
     "thirteenth": {
         "atoms": ("read", "glob", "grep", "webfetch", "cy_state", "cy_plan",
-                  "cy_templates", "question"),
+                  "cy_templates", "cy_milestone", "question"),
         "escalatable": ("network.read", "read.expand"),
         "never": ("write", "edit", "bash", "task"),
     },
@@ -47,7 +47,7 @@ ROLE_AUTHORITY: dict[str, dict[str, Any]] = {
         "never": ("bash:git-write", "bash:git-push", "device", "deploy"),
     },
     "solus-prime": {
-        "atoms": ("read", "edit", "bash:lint", "cy_shell"),
+        "atoms": ("read", "glob", "grep", "edit", "bash:lint", "cy_shell"),
         "escalatable": ("exec.expand", "pkg.install"),
         "never": ("bash:git-write", "bash:git-push", "device", "deploy"),
     },
