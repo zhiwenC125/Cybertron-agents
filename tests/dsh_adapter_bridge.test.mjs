@@ -10,6 +10,7 @@ import {
   GOVERNANCE_MODES,
   IRREVERSIBLE_GRANT_KINDS,
   availableFencedCommands,
+  buildRolePersona,
   callBridge,
   createCircuitBreaker,
   defaultGrantMode,
@@ -1325,6 +1326,11 @@ test('DSH cy_plan defaults match OpenCode adaptive_verification and hides missin
 
     const available = availableFencedCommands([['nonexistent-linter-xyz', 'check'], ['python3', '-m', 'unittest']])
     assert.deepEqual(available, [['python3', '-m', 'unittest']])
+
+    const lightThirteenth = buildRolePersona('thirteenth', {}, project)
+    assert.match(lightThirteenth, /常规软件修复或小功能请只规划 `task` 节点/)
+    assert.match(lightThirteenth, /禁止附加额外的 `verify` 或验收节点/)
+    assert.match(lightThirteenth, /请勿添加人为 `depends_on`/)
   } finally {
     rmSync(project, { recursive: true, force: true })
   }

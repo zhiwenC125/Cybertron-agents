@@ -1441,7 +1441,7 @@ class V6HostBridge:
                             del active_calls[call_id]
         current_events = [event for index, event in enumerate(events)
                           if index > invalidated.get(event.get("node_id"), -1)]
-        settled = graph.adaptive_verification and any(event["type"] == "run.completed" for event in events)
+        settled = any(event["type"] == "run.completed" for event in events)
         required_gates = set(graph.gates)
         inline_targets: dict[str, set[str]] = {}
         verification_scope = next((event for event in reversed(events)
@@ -1589,7 +1589,7 @@ class V6HostBridge:
                     input_digests[target] = self._check_inputs_digest(target)
                 valid = settled or event["inputs_sha256"] == input_digests[target]
             else:
-                valid = event.get("workspace_sha256") == current_digest
+                valid = settled or event.get("workspace_sha256") == current_digest
             if valid:
                 passed_gates.add(event["gate"])
                 if "inputs_sha256" in event:
@@ -1616,7 +1616,7 @@ class V6HostBridge:
             for node in graph.nodes.values():
                 if status[node.node_id] != "completed":
                     continue
-                stale = (node.kind == "verify" and node.check_target
+                stale = (not settled and node.kind == "verify" and node.check_target
                          and node.node_id not in passed_gate_nodes.get(node.check_target, ()))
                 if graph.adaptive_verification and not settled and not cfg.is_light and (
                         node.capability == "accept" or node.kind == "review"):

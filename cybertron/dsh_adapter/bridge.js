@@ -323,10 +323,10 @@ export function buildRolePersona(roleId, binding = {}, project = '') {
       )
     }
     const governanceMode = project ? readGovernanceMode(project) : 'light'
-    parts.push(
-      '',
-      `节点字段速查（当前 governance_mode=${governanceMode}）：每个节点核心必填 \`node_id\`、\`capability\`、\`role\`、\`objective\`。\`light\` 模式下省略 \`kind\`（默认 \`"task"\`）、\`write_scope\`（默认 \`[]\`）、\`verifiers\`（默认 \`["scope_guard"]\`）与 \`acceptance\` 时将由内核自动补齐；且常规小功能或修复可将源码与 \`tests/**\` 合并为单个 \`solus-prime\` 节点（无需拆出 \`alchemist\` 或 \`megatronus\`，除非用户明确要求独立审查/验收或涉及硬件/固件风险）。\`standard\`/\`strict\` 模式须显式填写 \`kind\`（\`task\`/\`review\`/\`verify\`）、\`write_scope\`（数组，只读/审查/验证填 \`[]\`）、\`acceptance\`（非空字符串数组）及 \`verifiers\`（含 \`"scope_guard"\`）。同一角色（如 \`solus-prime\`）可按不同 \`node_id\` 规划多个互不重叠 \`write_scope\` 的并行节点（多实例并行），各自自动分配独立 \`git worktree\` 隔离执行。声明 \`satisfies\` 时须同时提供 \`intent: {"goal": "...", "done": [{"id": "<小写id>", "criterion": "...", "evidence": "artifact|test|review|receipt"}]}\`。禁止在普通代码或测试实现节点传入 \`expected_content\`（仅用户字面指定唯一全文的单文件交付才可传入）。若规划验收节点（\`kind: "verify", capability: "accept", role: "megatronus"\`），须设 \`write_scope: []\`、不填 \`check_target\`/\`requires\`，并确保其 \`depends_on\` 上游已覆盖所有非自身 \`receipt\` 的 \`intent.done\` 项。`,
-    )
+    const modeGuidance = governanceMode === 'light'
+      ? `节点字段速查（当前 governance_mode=light）：每个节点核心必填 \`node_id\`、\`capability\`、\`role\`、\`objective\`。省略 \`kind\`（默认 \`"task"\`）、\`write_scope\`（默认 \`[]\`）、\`verifiers\`（默认 \`["scope_guard"]\`）与 \`acceptance\` 时将由内核自动补齐。常规软件修复或小功能请只规划 \`task\` 节点（把源码与对应 \`tests/**\` 合并在单个 \`solus-prime\` 节点中即可，内核会自动运行轻量内联验证），禁止附加额外的 \`verify\` 或验收节点；仅当涉及固件/硬件风险或用户明确要求独立验收时，才额外规划验收节点（\`kind: "verify", capability: "accept", role: "megatronus"\`，须设 \`write_scope: []\`、不填 \`check_target\`/\`requires\`，并覆盖非自身 \`receipt\` 项）。多模块独立任务请勿添加人为 \`depends_on\` 串行依赖：给互不重叠 \`write_scope\` 的同一角色（如 \`solus-prime\`）规划多个并行节点（多实例并行），各自自动分配独立 \`git worktree\` 隔离并发执行。声明 \`satisfies\` 时须同时提供 \`intent: {"goal": "...", "done": [{"id": "<小写id>", "criterion": "...", "evidence": "artifact|test|review|receipt"}]}\`。禁止在普通代码或测试实现节点传入 \`expected_content\`（仅用户字面指定唯一全文的单文件交付才可传入）。`
+      : `节点字段速查（当前 governance_mode=${governanceMode}）：每个节点核心必填 \`node_id\`、\`capability\`、\`role\`、\`objective\`。\`standard\`/\`strict\` 模式须显式填写 \`kind\`（\`task\`/\`review\`/\`verify\`）、\`write_scope\`（数组，只读/审查/验证填 \`[]\`）、\`acceptance\`（非空字符串数组）及 \`verifiers\`（含 \`"scope_guard"\`）。同一角色（如 \`solus-prime\`）可按不同 \`node_id\` 规划多个互不重叠 \`write_scope\` 的并行节点（多实例并行），各自自动分配独立 \`git worktree\` 隔离执行。声明 \`satisfies\` 时须同时提供 \`intent: {"goal": "...", "done": [{"id": "<小写id>", "criterion": "...", "evidence": "artifact|test|review|receipt"}]}\`。禁止在普通代码或测试实现节点传入 \`expected_content\`（仅用户字面指定唯一全文的单文件交付才可传入）。若规划验收节点（\`kind: "verify", capability: "accept", role: "megatronus"\`），须设 \`write_scope: []\`、不填 \`check_target\`/\`requires\`，并确保其 \`depends_on\` 上游已覆盖所有非自身 \`receipt\` 的 \`intent.done\` 项。`
+    parts.push('', modeGuidance)
     if (project && !binding?.run_id) {
       try {
         const knowledgeDir = path.join(project, '.cybertron', 'knowledge')
@@ -365,7 +365,7 @@ export function buildRolePersona(roleId, binding = {}, project = '') {
       const available = availableFencedCommands(spec.fencedShellCommands)
       if (available.length) {
         parts.push(
-          `- 隔离软件命令工具 \`cy_shell\` 当前环境已安装可用前缀：${JSON.stringify(available)}（\`commands\` 必须为二维数组，如 \`[["python3", "-m", "unittest", "discover", "-s", "tests"]]\`；\`cwd\` 留空或传 \`"."\`）。`,
+          `- 隔离软件命令工具 \`cy_shell\` 当前环境已安装可用前缀：${JSON.stringify(available)}（\`commands\` 必须为二维数组，如 \`[["python3", "-m", "unittest", "discover", "-s", "tests"]]\`；\`cwd\` 留空或传 \`"."\`）。未在列表中的命令（例如未安装的 \`ruff\`）不要调用。`,
         )
       }
     }

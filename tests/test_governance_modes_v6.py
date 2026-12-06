@@ -253,6 +253,54 @@ class GovernanceModesGitTests(unittest.TestCase):
             g_danger = bridge.grant_request(state["run_id"], "w1", "dangerous.confirm")
             self.assertEqual(g_danger["mode"], "once")
 
+    def test_completed_planned_verification_run_does_not_resurrect_after_later_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory).resolve()
+            (project / "pyproject.toml").write_text('[project]\nname = "settled"\n', encoding="utf-8")
+            (project / "src").mkdir()
+            (project / "src" / "app.py").write_text("VAL = 1\n", encoding="utf-8")
+            (project / "tests").mkdir()
+            (project / "tests" / "test_app.py").write_text(
+                "import unittest\nclass AppTest(unittest.TestCase):\n"
+                "    def test_ok(self): self.assertEqual(1, 1)\n",
+                encoding="utf-8",
+            )
+            bridge = V6HostBridge(project)
+            state = bridge.plan([
+                {"node_id": "v1", "kind": "verify", "capability": "test.write", "role": "alchemist",
+                 "objective": "Run tests", "check_target": "test", "write_scope": [],
+                 "acceptance": ["tests pass"], "verifiers": ["scope_guard"], "satisfies": ["t1"]},
+                {"node_id": "acc1", "kind": "verify", "capability": "accept", "role": "megatronus",
+                 "objective": "Accept", "depends_on": ["v1"], "write_scope": [],
+                 "acceptance": ["accepted"], "verifiers": ["scope_guard"], "satisfies": ["acc"]},
+            ], "ses-settled", planned_verification=True, host="dsh", intent={
+                "goal": "Run tests and accept", "confirmed": True,
+                "done": [
+                    {"id": "t1", "criterion": "tests pass", "evidence": "test"},
+                    {"id": "acc", "criterion": "accepted", "evidence": "receipt"},
+                ],
+            })
+            bridge.review_plan(state["run_id"])
+            b1 = bridge.before(state["run_id"], "v1", "alchemist", state["nodes"][0]["card"], "call-v1")
+            bridge.after(state["run_id"], "call-v1", b1["token"], "child-v1", "completed", 5)
+            bridge.bind(state["run_id"], "call-v1", b1["token"], "child-v1", [])
+            bridge.check(state["run_id"], "test", call_id="call-v1", node_id="v1", child_session_id="child-v1")
+            after_v1 = bridge.finish(state["run_id"], b1["token"], "child-v1", call_id="call-v1")
+            self.assertEqual(after_v1["ready_nodes"], ["acc1"])
+
+            b2 = bridge.before(state["run_id"], "acc1", "megatronus", after_v1["nodes"][1]["card"], "call-acc1")
+            bridge.after(state["run_id"], "call-acc1", b2["token"], "child-acc1", "completed", 5)
+            bridge.bind(state["run_id"], "call-acc1", b2["token"], "child-acc1", [])
+            bridge.verify_acceptance(state["run_id"], "call-acc1", "child-acc1", True, "All checks passed")
+            done = bridge.finish(state["run_id"], b2["token"], "child-acc1", call_id="call-acc1")
+            self.assertEqual(done["status"], "completed")
+
+            # Simulate a later run editing workspace files: the completed run must stay completed.
+            (project / "src" / "app.py").write_text("VAL = 2\n", encoding="utf-8")
+            later = bridge.state(state["run_id"])
+            self.assertEqual(later["status"], "completed")
+            self.assertEqual(later["ready_nodes"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

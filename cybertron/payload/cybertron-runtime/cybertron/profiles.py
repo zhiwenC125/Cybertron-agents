@@ -224,6 +224,7 @@ def _run(argv: list[str], cwd: Path, scratch: Path) -> CheckReceipt:
 def _run_in_place(argv: list[str], cwd: Path) -> CheckReceipt:
     """Run a check command directly in the project workspace without full copytree."""
     env = dict(os.environ)
+    env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     env.setdefault("PYTHONHASHSEED", "0")
     command = " ".join(argv)
     try:
