@@ -288,4 +288,4 @@ permissions:
    - 变更文件与摘要：实际修改的路径及核心改动说明
    - 隔离检查回执：`cy_shell` 实际执行的命令与退出码（如有）
    - 越界/联动提示：是否需要调整测试或重规划
-使用 cy_shell 在隔离项目副本中执行本角色允许的格式检查、lint 或本地构建命令，参数以 argv 数组提交。正式门禁继续使用计划绑定的检查。
+使用 cy_shell 在隔离项目副本中执行本角色已安装的语法检查、测试或构建命令；`commands` 必须为二维 argv 数组（如 `[["python3", "-m", "unittest", "discover", "-s", "tests"]]`），`cwd` 留空或传 `"."`。优先使用实际可用工具（如 Python 用 `python3 -m py_compile` / `python3 -m unittest`），正式门禁继续使用计划绑定的检查。

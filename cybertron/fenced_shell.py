@@ -41,19 +41,41 @@ _EXECUTION_OPTIONS = {
 
 
 def allowed_commands(role: str, commands: object) -> list[list[str]]:
+    if isinstance(commands, list) and commands and all(isinstance(arg, str) for arg in commands):
+        commands = [commands]
     if not isinstance(commands, list) or not 1 <= len(commands) <= 4:
         raise ShellRejected("cy_shell requires one to four argv commands")
     prefixes = FENCED_SHELL_COMMANDS.get(role, ())
+    allowed_text = ", ".join(" ".join(prefix) for prefix in prefixes) or "(none)"
     for argv in commands:
         if (not isinstance(argv, list) or not 1 <= len(argv) <= 32
                 or any(not isinstance(arg, str) or not arg or len(arg) > 1024
                        or any(ord(char) < 32 or ord(char) == 127 for char in arg) for arg in argv)):
             raise ShellRejected("each command must be an argv array of nonempty arguments")
         if not any(tuple(argv[:len(prefix)]) == prefix for prefix in prefixes):
-            raise ShellRejected("command is outside this role's cy_shell allow-list")
+            raise ShellRejected(
+                f"command is outside this role's cy_shell allow-list (allowed prefixes: {allowed_text})"
+            )
         if any(arg.split("=", 1)[0] in _EXECUTION_OPTIONS for arg in argv[1:]):
             raise ShellRejected("cy_shell accepts build and check arguments only")
     return commands
+
+
+def _normalize_cwd(project: Path, cwd: object) -> str:
+    """Normalize project-internal absolute cwd values while rejecting escapes."""
+    if not isinstance(cwd, str) or not cwd or "\0" in cwd or "\\" in cwd or cwd.startswith("~"):
+        raise ShellRejected("cy_shell working directory must be project-relative")
+    if ".." in Path(cwd).parts:
+        raise ShellRejected("cy_shell working directory must be project-relative")
+    if cwd.startswith("/"):
+        project_root = Path(project).resolve()
+        candidate = Path(cwd).resolve()
+        try:
+            relative = candidate.relative_to(project_root).as_posix()
+        except ValueError as exc:
+            raise ShellRejected("cy_shell working directory must be project-relative") from exc
+        return "." if not relative or relative == "." else relative
+    return cwd
 
 
 def _copy_inputs(project: Path, workspace: Path) -> None:
@@ -179,16 +201,22 @@ def _run(argv: list[str], cwd: Path, env: dict[str, str], deadline: float) -> tu
 def run_fenced_shell(project: Path, role: str, commands: object, cwd: str = ".",
                      *, timeout_seconds: int = 90) -> dict:
     commands = allowed_commands(role, commands)
-    if (not isinstance(cwd, str) or not cwd or "\0" in cwd or "\\" in cwd
-            or cwd.startswith(("/", "~")) or ".." in Path(cwd).parts):
-        raise ShellRejected("cy_shell working directory must be project-relative")
+    cwd = _normalize_cwd(project, cwd)
     if sys.platform != "darwin" or not Path("/usr/bin/sandbox-exec").is_file():
         raise ShellRejected("cy_shell requires the macOS sandbox-exec runner")
     search_path = os.pathsep.join(_SYSTEM_BIN)
     executables = [shutil.which(argv[0], path=search_path) for argv in commands]
+    installed = [
+        " ".join(prefix)
+        for prefix in FENCED_SHELL_COMMANDS.get(role, ())
+        if shutil.which(prefix[0], path=search_path) is not None
+    ]
+    installed_hint = ", ".join(installed) or "(none)"
     for argv, executable in zip(commands, executables):
         if executable is None:
-            raise ShellRejected(f"required cy_shell tool is unavailable: {argv[0]}")
+            raise ShellRejected(
+                f"required cy_shell tool is unavailable: {argv[0]} (installed for {role}: {installed_hint})"
+            )
     with tempfile.TemporaryDirectory(prefix="cybertron-role-shell-") as directory:
         scratch = Path(directory).resolve()
         workspace = scratch / "project"

@@ -22,6 +22,7 @@
                 1. **会话接续与计划归属（`thirteenth` 规划）**：
                    - 先用 `cy_runs` 或 `cy_state` 检查可接续的 run（用户仅打招呼或纯闲聊时直接自然回应，不要无故建图）。
                    - 新需求或需要重规划时，必须通过 `subagent` 派发 `thirteenth`（第十三天尊），`description` 填 `"[thirteenth] plan"`、`name` 填 `"thirteenth"`（重规划依次用 `"thirteenth-r2"` 等唯一名称），`prompt` 完整转述用户目标、约束、项目目录或失败回执；`prima` 本身不持有 `cy_plan`。
+                   - 若用户明确要求先看方案、暂不修改文件（如“先别改、等我同意再开始”），收到 `thirteenth` 方案并向用户展示后立即暂停等待用户回复确认，严禁直接派发任何写入或执行节点。
                    - 只有当用户明确更换需求目标且当前 run 未结束时，才先调用 `cy_new_run` 再派 `thirteenth`。
                    - 大型任务在规划前由 `thirteenth` 读取 `.cybertron/knowledge/index.md`，阶段结束后安排 `alpha-trion` 更新知识索引。
                 2. **受控节点派发（`subagent`）**：

@@ -120,6 +120,16 @@ class V6CliTests(unittest.TestCase):
             self.assertEqual(out, "")
             self.assertIn("错误:", err)
 
+    def test_short_prefix_and_slug_resolve_show_grants_and_lineage(self):
+        short_id = self.run_id[:8]
+        for argv in (["show", short_id], ["grants", short_id], ["lineage", short_id]):
+            code, out, err = self.output(argv)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(err, "")
+        code, out, err = self.output(["show", self.slug])
+        self.assertEqual(code, 0, err)
+        self.assertIn(self.run_id, out)
+
 
 if __name__ == "__main__":
     unittest.main()

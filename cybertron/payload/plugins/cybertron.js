@@ -355,6 +355,8 @@ export default Plugin.define({
               metadata: { project, reason: 'Unrestricted project and external writes' },
             });
           }
+          const nodesList = Array.isArray(input.nodes) ? input.nodes : (input.node ? [input.node] : []);
+          const hasExplicitVerify = nodesList.some(item => item?.kind === 'verify');
           const result = await bridge('plan', project, {
             node: input.node && hashNodeContent(input.node), nodes: input.nodes?.map(hashNodeContent),
             template: input.template, template_id: input.template_id, objective: input.objective,
@@ -366,8 +368,8 @@ export default Plugin.define({
             seed_from_run_id: input.seed_from_run_id, access_mode,
             session_title: session?.title || input.objective || '', slug: input.slug || '',
             host_session_id: entry, host: 'opencode',
-            planned_verification: access_mode !== 'workspace-write',
-            adaptive_verification: access_mode === 'workspace-write', gates: input.gates,
+            planned_verification: hasExplicitVerify || access_mode !== 'workspace-write',
+            adaptive_verification: !hasExplicitVerify && access_mode === 'workspace-write', gates: input.gates,
           }, context.signal);
           if ((supersede || !run_id) && access_mode === 'danger-full-access') {
             await bridge('ask', project, { run_id: result.run_id,
@@ -604,7 +606,7 @@ export default Plugin.define({
       });
       editor.add({
         name: 'cy_shell',
-        description: 'Run role-approved software commands in a disposable project copy. Each command is an argv array. Commands share build, dist, and target directories for this call. Returns sandbox output and receipts.',
+        description: 'Run role-approved software commands in a disposable project copy. Each command is a 2D argv array, e.g. [["python3", "-m", "unittest", "discover", "-s", "tests"]]. Commands share build, dist, and target directories for this call. Returns sandbox output and receipts.',
         input: { type: 'object', properties: {
           commands: { type: 'array', minItems: 1, maxItems: 4,
             items: { type: 'array', minItems: 1, maxItems: 32, items: { type: 'string' } } },

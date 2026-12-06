@@ -113,7 +113,8 @@ def main(argv: list[str] | None = None) -> int:
                     graph = bug_fix_template(
                         objective, tuple(template["write_scope"]),
                         lightweight=bool(data.get("adaptive_verification"))
-                        and access_mode in {None, "workspace-write"} and data.get("host", "opencode") == "opencode")
+                        and access_mode in {None, "workspace-write"}
+                        and data.get("host", "opencode") in {"opencode", "dsh"})
                     request_class = "bug-fix"
                 elif template.get("type") == "read_only_scan":
                     if template.get("write_scope"):

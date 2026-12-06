@@ -91,10 +91,39 @@ def cmd_runs(args) -> int:
     return 0
 
 
+def _resolve_run_id(project: Path, run_ref: str) -> str:
+    """Resolve full run_id, unique prefix (e.g. 8-char short ID), or slug."""
+    runs = _runs(project)
+    for item in runs:
+        if item["meta"].get("run_id") == run_ref:
+            return run_ref
+    lowered = run_ref.casefold()
+    prefix_matches = [
+        item["meta"]["run_id"]
+        for item in runs
+        if item["meta"].get("run_id", "").casefold().startswith(lowered)
+    ]
+    if len(prefix_matches) == 1:
+        return prefix_matches[0]
+    if len(prefix_matches) > 1:
+        raise HostBridgeError(f"ambiguous run ID prefix: {run_ref}")
+    slug_matches = [
+        item["meta"]["run_id"]
+        for item in runs
+        if item["meta"].get("slug") == run_ref
+    ]
+    if len(slug_matches) == 1:
+        return slug_matches[0]
+    if len(slug_matches) > 1:
+        raise HostBridgeError(f"ambiguous run slug: {run_ref}")
+    return run_ref
+
+
 def cmd_show(args) -> int:
     try:
-        bridge = V6HostBridge(_resolve_project(getattr(args, "project", None)))
-        state = bridge.state(args.run)
+        project = _resolve_project(getattr(args, "project", None))
+        bridge = V6HostBridge(project)
+        state = bridge.state(_resolve_run_id(project, args.run))
     except HostBridgeError as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return 2
@@ -128,8 +157,9 @@ def cmd_show(args) -> int:
 
 def cmd_grants(args) -> int:
     try:
-        bridge = V6HostBridge(_resolve_project(getattr(args, "project", None)))
-        grants = bridge.grants(args.run)
+        project = _resolve_project(getattr(args, "project", None))
+        bridge = V6HostBridge(project)
+        grants = bridge.grants(_resolve_run_id(project, args.run))
     except HostBridgeError as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return 2
@@ -148,8 +178,9 @@ def cmd_grants(args) -> int:
 
 def cmd_lineage(args) -> int:
     try:
-        bridge = V6HostBridge(_resolve_project(getattr(args, "project", None)))
-        run_id = args.run
+        project = _resolve_project(getattr(args, "project", None))
+        bridge = V6HostBridge(project)
+        run_id = _resolve_run_id(project, args.run)
         seen = set()
         chain = []
         while run_id and run_id not in seen:

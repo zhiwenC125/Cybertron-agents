@@ -960,7 +960,7 @@ class V6HostBridge:
                                        allow_code_test_combined=cfg.allow_code_test_combined)
             except (GraphRejected, TypeError) as exc:
                 raise HostBridgeError(str(exc)) from exc
-        graph_seed.adaptive_verification = adaptive_verification and host == "opencode" and mode == "workspace-write"
+        graph_seed.adaptive_verification = adaptive_verification and host in {"opencode", "dsh"} and mode == "workspace-write"
         graph_seed.planned_verification = planned_verification or graph_seed.adaptive_verification
         graph_seed.gates = list(gates or ())
         graph_seed.validate()

@@ -9,6 +9,7 @@ import test from 'node:test'
 import {
   GOVERNANCE_MODES,
   IRREVERSIBLE_GRANT_KINDS,
+  availableFencedCommands,
   callBridge,
   createCircuitBreaker,
   defaultGrantMode,
@@ -1299,6 +1300,31 @@ test('preExecute polls writer_binding deferred before calls with fresh active_to
     assert.match(abortedPre.reason, /aborted/)
     const abortedState = JSON.parse(readFileSync(stateFile, 'utf8'))
     assert.equal(abortedState.beforeCalls, 1)
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+  }
+})
+
+test('DSH cy_plan defaults match OpenCode adaptive_verification and hides missing cy_shell tools', async () => {
+  const project = mkdtempSync(path.join(os.tmpdir(), 'cybertron-dsh-adaptive-'))
+  try {
+    mkdirSync(path.join(project, 'src'), { recursive: true })
+    writeFileSync(path.join(project, 'src', 'app.py'), 'def ok(): return 1\n')
+    const host = makeMockCtx(project)
+    const planner = { id: 'planner-adp', role: 'thirteenth' }
+
+    const lightPlan = JSON.parse(await host.tools.get('cy_plan').execute({
+      node: {
+        node_id: 'fix-1', capability: 'code.write', role: 'solus-prime',
+        objective: 'Fix app.py and test', write_scope: ['src/app.py', 'tests/test_app.py'],
+      },
+      objective: 'Adaptive task without verify nodes',
+    }, { agent: planner }))
+    assert.equal(lightPlan.adaptive_verification, true)
+    assert.equal(lightPlan.planned_verification, true)
+
+    const available = availableFencedCommands([['nonexistent-linter-xyz', 'check'], ['python3', '-m', 'unittest']])
+    assert.deepEqual(available, [['python3', '-m', 'unittest']])
   } finally {
     rmSync(project, { recursive: true, force: true })
   }

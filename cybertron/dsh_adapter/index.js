@@ -284,6 +284,9 @@ export function apply(ctx, config = {}) {
         if (supersede && !supersedesRunId) {
           throw new Error('Pending cy_new_run requires supersedes_run_id')
         }
+        const nodesList = Array.isArray(payload.nodes) ? payload.nodes : (payload.node ? [payload.node] : [])
+        const hasExplicitVerify = nodesList.some(item => item?.kind === 'verify')
+        const effectiveAccessMode = payload.access_mode || 'workspace-write'
         result = await callBridge('plan', project, {
           node: payload.node && hashNodeContent(payload.node),
           nodes: Array.isArray(payload.nodes) ? payload.nodes.map(hashNodeContent) : payload.nodes,
@@ -304,7 +307,8 @@ export function apply(ctx, config = {}) {
           slug: payload.slug,
           session_title: payload.session_title,
           gates: payload.gates,
-          planned_verification: payload.planned_verification ?? true,
+          planned_verification: payload.planned_verification ?? (hasExplicitVerify || effectiveAccessMode !== 'workspace-write'),
+          adaptive_verification: payload.adaptive_verification ?? (!hasExplicitVerify && effectiveAccessMode === 'workspace-write'),
           host_session_id: ownerId,
           host: 'dsh',
         }, exec?.signal, config)
@@ -575,7 +579,7 @@ export function apply(ctx, config = {}) {
         type: 'array',
         required: true,
         items: { type: 'array', items: { type: 'string' } },
-        description: 'List of argv arrays (1..4 commands).',
+        description: 'List of argv arrays (1..4 commands), e.g. [["python3", "-m", "unittest", "discover", "-s", "tests"]].',
       },
       cwd: { type: 'string', description: 'Project-relative working directory. Defaults to ".".' },
       run_id: { type: 'string', description: 'Optional explicit run id.' },

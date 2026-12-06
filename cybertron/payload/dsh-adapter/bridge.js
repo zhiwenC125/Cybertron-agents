@@ -18,6 +18,18 @@ const ADAPTER_DIR = path.dirname(fileURLToPath(import.meta.url))
 const READ_TOOLS = new Set(['read', 'glob', 'grep', 'view_file', 'list_dir'])
 const WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch', 'patch', 'delete_file'])
 const SHELL_TOOLS = new Set(['bash', 'pwsh', 'shell', 'exec', 'run_command'])
+const SYSTEM_BIN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']
+
+export function binaryAvailable(binary) {
+  if (typeof binary !== 'string' || !binary) return false
+  if (binary.includes('/')) return existsSync(binary)
+  return SYSTEM_BIN_DIRS.some(dir => existsSync(path.join(dir, binary)))
+}
+
+export function availableFencedCommands(commands = []) {
+  if (!Array.isArray(commands)) return []
+  return commands.filter(argv => Array.isArray(argv) && argv.length > 0 && binaryAvailable(argv[0]))
+}
 
 export { rolesManifest }
 
@@ -313,7 +325,7 @@ export function buildRolePersona(roleId, binding = {}, project = '') {
     const governanceMode = project ? readGovernanceMode(project) : 'light'
     parts.push(
       '',
-      `节点字段速查（当前 governance_mode=${governanceMode}）：每个节点核心必填 \`node_id\`、\`capability\`、\`role\`、\`objective\`。\`light\` 模式下省略 \`kind\`（默认 \`"task"\`）、\`write_scope\`（默认 \`[]\`）、\`verifiers\`（默认 \`["scope_guard"]\`）与 \`acceptance\` 时将由内核自动补齐；\`standard\`/\`strict\` 模式须显式填写 \`kind\`（\`task\`/\`review\`/\`verify\`）、\`write_scope\`（数组，只读/审查/验证填 \`[]\`）、\`acceptance\`（非空字符串数组）及 \`verifiers\`（含 \`"scope_guard"\`）。同一角色（如 \`solus-prime\`）可按不同 \`node_id\` 规划多个互不重叠 \`write_scope\` 的并行节点（多实例并行），各自自动分配独立 \`git worktree\` 隔离执行。声明 \`satisfies\` 时须同时提供 \`intent: {"goal": "...", "done": [{"id": "<小写id>", "criterion": "...", "evidence": "artifact|test|review|receipt"}]}\`。禁止在普通代码或测试实现节点传入 \`expected_content\`（仅用户字面指定唯一全文的单文件交付才可传入）。若规划验收节点（\`kind: "verify", capability: "accept", role: "megatronus"\`），须设 \`write_scope: []\`、不填 \`check_target\`/\`requires\`，并确保其 \`depends_on\` 上游已覆盖所有非自身 \`receipt\` 的 \`intent.done\` 项。`,
+      `节点字段速查（当前 governance_mode=${governanceMode}）：每个节点核心必填 \`node_id\`、\`capability\`、\`role\`、\`objective\`。\`light\` 模式下省略 \`kind\`（默认 \`"task"\`）、\`write_scope\`（默认 \`[]\`）、\`verifiers\`（默认 \`["scope_guard"]\`）与 \`acceptance\` 时将由内核自动补齐；且常规小功能或修复可将源码与 \`tests/**\` 合并为单个 \`solus-prime\` 节点（无需拆出 \`alchemist\` 或 \`megatronus\`，除非用户明确要求独立审查/验收或涉及硬件/固件风险）。\`standard\`/\`strict\` 模式须显式填写 \`kind\`（\`task\`/\`review\`/\`verify\`）、\`write_scope\`（数组，只读/审查/验证填 \`[]\`）、\`acceptance\`（非空字符串数组）及 \`verifiers\`（含 \`"scope_guard"\`）。同一角色（如 \`solus-prime\`）可按不同 \`node_id\` 规划多个互不重叠 \`write_scope\` 的并行节点（多实例并行），各自自动分配独立 \`git worktree\` 隔离执行。声明 \`satisfies\` 时须同时提供 \`intent: {"goal": "...", "done": [{"id": "<小写id>", "criterion": "...", "evidence": "artifact|test|review|receipt"}]}\`。禁止在普通代码或测试实现节点传入 \`expected_content\`（仅用户字面指定唯一全文的单文件交付才可传入）。若规划验收节点（\`kind: "verify", capability: "accept", role: "megatronus"\`），须设 \`write_scope: []\`、不填 \`check_target\`/\`requires\`，并确保其 \`depends_on\` 上游已覆盖所有非自身 \`receipt\` 的 \`intent.done\` 项。`,
     )
     if (project && !binding?.run_id) {
       try {
@@ -350,7 +362,12 @@ export function buildRolePersona(roleId, binding = {}, project = '') {
     if (binding.check_target) {
       parts.push(`- 本节点要求调用 \`cy_check(target="${binding.check_target}", node_id="${binding.node_id}")\` 并向 Prima 返回真实工具回执。`)
     } else if (spec.fencedShellCommands.length && binding.access_mode === 'workspace-write') {
-      parts.push(`- 隔离软件命令工具 \`cy_shell\` 允许的命令前缀：${JSON.stringify(spec.fencedShellCommands)}`)
+      const available = availableFencedCommands(spec.fencedShellCommands)
+      if (available.length) {
+        parts.push(
+          `- 隔离软件命令工具 \`cy_shell\` 当前环境已安装可用前缀：${JSON.stringify(available)}（\`commands\` 必须为二维数组，如 \`[["python3", "-m", "unittest", "discover", "-s", "tests"]]\`；\`cwd\` 留空或传 \`"."\`）。`,
+        )
+      }
     }
   }
   return parts.join('\n')
