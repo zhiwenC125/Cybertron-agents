@@ -21,6 +21,134 @@ const SHELL_TOOLS = new Set(['bash', 'pwsh', 'shell', 'exec', 'run_command'])
 
 export { rolesManifest }
 
+export const GOVERNANCE_MODES = ['light', 'standard', 'strict']
+export const IRREVERSIBLE_GRANT_KINDS = new Set([
+  'device', 'deploy', 'vcs.push', 'external.write', 'dangerous.confirm',
+])
+
+export function readGovernanceMode(project) {
+  try {
+    const cfgPath = path.join(project, '.cybertron', 'project.json')
+    if (!existsSync(cfgPath) || lstatSync(cfgPath).isSymbolicLink()) return 'light'
+    const raw = JSON.parse(readFileSync(cfgPath, 'utf8'))
+    if (GOVERNANCE_MODES.includes(raw?.governance_mode)) return raw.governance_mode
+  } catch { /* Fall back to default light mode when config is absent or unreadable. */ }
+  return 'light'
+}
+
+export function defaultGrantMode(kind, governanceMode = 'light') {
+  return (IRREVERSIBLE_GRANT_KINDS.has(kind) || governanceMode === 'strict') ? 'once' : 'run'
+}
+
+const GRANT_COMMAND_RULES = [
+  [/\bgit\s+push\b/i, 'vcs.push'],
+  [/\bgit\s+(?:add|commit|tag)\b/i, 'vcs.write'],
+  [/\b(?:openocd|esptool|st-flash)\b|\bpio\s+run\b[^\n]*-t\s*upload/i, 'device'],
+  [/\b(?:docker\s+push|kubectl\s+(?:apply|delete)|ssh|scp|rsync)\b/i, 'deploy'],
+  [/\b(?:pip3?|pipx|uv|npm|pnpm|yarn|cargo|go)\s+(?:install|add|sync|ci|fetch|get|mod\s+tidy)\b/i, 'pkg.install'],
+  [/\b(?:curl|wget)\b/i, 'network.read'],
+]
+
+function outsideProject(project, target) {
+  const relative = path.relative(project, target)
+  return relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)
+}
+
+function toolPath(project, value) {
+  if (typeof value !== 'string' || !value) return null
+  return path.resolve(project, value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : value)
+}
+
+export function inferGrantKinds(project, tool, payload) {
+  if (tool === 'bash' || tool === 'shell') {
+    const command = typeof payload === 'string' ? payload : (payload?.command ?? payload?.cmd)
+    if (typeof command !== 'string' || !command.trim()) return []
+    const kinds = []
+    for (const [pattern, kind] of GRANT_COMMAND_RULES) {
+      if (pattern.test(command) && !kinds.includes(kind)) kinds.push(kind)
+    }
+    return kinds
+  }
+  if ((tool === 'write' || tool === 'edit') && payload && typeof payload === 'object') {
+    const rawPath = payload.filePath ?? payload.path ?? payload.file
+    const resolved = toolPath(project, rawPath)
+    if (resolved && outsideProject(project, resolved)) return ['write.expand']
+  }
+  return []
+}
+
+const DANGEROUS_COMMAND_PATTERNS = [
+  /(^|[;&|]\s*)rm\s+-(?:[a-zA-Z]*r[a-zA-Z]*f|f[a-zA-Z]*r)\b/i,
+  /\brm\b[^\n]*(?:--recursive[^\n]*--force|--force[^\n]*--recursive)/i,
+  /\bmkfs(?:\.|\s|$)/i,
+  /\bdd\b[^\n]*\bof\s*=\s*\/dev\//i,
+  /\bshred\b/i,
+  /\btruncate\b[^\n]*-s\s*0\b/i,
+  /\bdrop\s+(?:database|table)\b/i,
+  /\bgit\s+push\b[^\n]*(?:--force|-f)\b/i,
+  /\bgit\s+reset\s+--hard\b/i,
+  /\b(?:shutdown|reboot|halt|poweroff)\b/i,
+  /\b(?:curl|wget)\b[^\n]*\|\s*(?:ba)?sh\b/i,
+]
+
+export function isDangerousCommand(command) {
+  if (typeof command !== 'string' || !command.trim()) return false
+  return DANGEROUS_COMMAND_PATTERNS.some(pattern => pattern.test(command))
+}
+
+export function createCircuitBreaker({ maxIdentical = 2, maxConsecutive = 4 } = {}) {
+  const identicalCounts = new Map()
+  const consecutiveCounts = new Map()
+
+  const signature = (tool, input) => {
+    let target = ''
+    if (typeof input === 'string') target = input.slice(0, 200)
+    else if (input && typeof input === 'object') {
+      target = String(
+        input.path ?? input.filePath ?? input.file ?? input.command ?? input.cmd ?? input.target ?? input.pattern ?? input.target_file ?? input.script ?? '',
+      ).slice(0, 200)
+    }
+    return `${tool}:${target}`
+  }
+
+  return {
+    signature,
+    check(sessionID, tool, input) {
+      if (!sessionID) return
+      const sig = signature(tool, input)
+      const idMap = identicalCounts.get(sessionID)
+      const identical = idMap?.get(sig) || 0
+      const consecutive = consecutiveCounts.get(sessionID) || 0
+      if (identical >= maxIdentical || consecutive >= maxConsecutive) {
+        const err = new Error(
+          `Cybertron Circuit Breaker: ${tool} repeated failed attempts (identical=${identical}, consecutive=${consecutive}). Stop immediately and report this blocker to prima or the user without retrying.`,
+        )
+        err.isCircuitBreaker = true
+        throw err
+      }
+    },
+    recordFailure(sessionID, tool, input) {
+      if (!sessionID) return { identical: 0, consecutive: 0, tripped: false }
+      const sig = signature(tool, input)
+      let idMap = identicalCounts.get(sessionID)
+      if (!idMap) {
+        idMap = new Map()
+        identicalCounts.set(sessionID, idMap)
+      }
+      const identical = (idMap.get(sig) || 0) + 1
+      idMap.set(sig, identical)
+      const consecutive = (consecutiveCounts.get(sessionID) || 0) + 1
+      consecutiveCounts.set(sessionID, consecutive)
+      return { identical, consecutive, tripped: identical >= maxIdentical || consecutive >= maxConsecutive }
+    },
+    recordSuccess(sessionID) {
+      if (!sessionID) return
+      consecutiveCounts.delete(sessionID)
+      identicalCounts.delete(sessionID)
+    },
+  }
+}
+
 export const SENSITIVE_PATH_PATTERNS = [
   '.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx', '*.keystore',
   '*.jks', 'id_rsa*', 'id_ed25519*', '.ssh/**', '.aws/**',
@@ -182,9 +310,10 @@ export function buildRolePersona(roleId, binding = {}, project = '') {
         'Cybertron 规划交接指令：按用户目标与约束调用 `cy_templates`、`cy_capabilities` 与 `cy_plan` 建图；简单单文件修复优先使用 `template: {"type": "bug_fix", ...}`；多写节点声明互不重叠的 `write_scope` 以启用并行 `git worktree` 隔离。',
       )
     }
+    const governanceMode = project ? readGovernanceMode(project) : 'light'
     parts.push(
       '',
-      '节点字段速查：每个节点必填 `node_id`、`kind`（`task`/`review`/`verify`）、`capability`、`role`、`objective`、`write_scope`（数组，只读/审查/验证填 `[]`）、`acceptance`（非空字符串数组）、`verifiers`（必填 `["scope_guard"]`）；声明 `satisfies` 时须同时提供 `intent: {"goal": "...", "done": [{"id": "<小写id>", "criterion": "...", "evidence": "artifact|test|review|receipt"}]}`。禁止在普通代码或测试实现节点传入 `expected_content`（仅用户字面指定唯一全文的单文件交付才可传入）。若规划验收节点（`kind: "verify", capability: "accept", role: "megatronus"`），须设 `write_scope: []`、不填 `check_target`/`requires`，并确保其 `depends_on` 上游已覆盖所有非自身 `receipt` 的 `intent.done` 项。',
+      `节点字段速查（当前 governance_mode=${governanceMode}）：每个节点核心必填 \`node_id\`、\`capability\`、\`role\`、\`objective\`。\`light\` 模式下省略 \`kind\`（默认 \`"task"\`）、\`write_scope\`（默认 \`[]\`）、\`verifiers\`（默认 \`["scope_guard"]\`）与 \`acceptance\` 时将由内核自动补齐；\`standard\`/\`strict\` 模式须显式填写 \`kind\`（\`task\`/\`review\`/\`verify\`）、\`write_scope\`（数组，只读/审查/验证填 \`[]\`）、\`acceptance\`（非空字符串数组）及 \`verifiers\`（含 \`"scope_guard"\`）。同一角色（如 \`solus-prime\`）可按不同 \`node_id\` 规划多个互不重叠 \`write_scope\` 的并行节点（多实例并行），各自自动分配独立 \`git worktree\` 隔离执行。声明 \`satisfies\` 时须同时提供 \`intent: {"goal": "...", "done": [{"id": "<小写id>", "criterion": "...", "evidence": "artifact|test|review|receipt"}]}\`。禁止在普通代码或测试实现节点传入 \`expected_content\`（仅用户字面指定唯一全文的单文件交付才可传入）。若规划验收节点（\`kind: "verify", capability: "accept", role: "megatronus"\`），须设 \`write_scope: []\`、不填 \`check_target\`/\`requires\`，并确保其 \`depends_on\` 上游已覆盖所有非自身 \`receipt\` 的 \`intent.done\` 项。`,
     )
     if (project && !binding?.run_id) {
       try {
@@ -423,6 +552,7 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
   const resumableBindings = new Map()
   const pendingSpawns = []
   const execCallIds = new WeakMap()
+  const circuitBreaker = createCircuitBreaker({ maxIdentical: 2, maxConsecutive: 4 })
   let callCounter = 0
 
   const nextCallId = exec => {
@@ -627,7 +757,16 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
           if (binding.access_mode === 'read-only') {
             return 'This run is read-only'
           }
+          const declaredExternal = !binding.worktree_path
+            && Array.isArray(binding.external_scope)
+            && binding.external_scope.some(extPath => {
+              const canonicalExt = canonicalizeTarget(baseDir, extPath)
+              return canonicalExt !== null && canonicalExt === canonical
+            })
           if (outsideDirectory(baseDir, canonical)) {
+            if (declaredExternal) {
+              continue
+            }
             return binding.worktree_path
               ? 'Cybertron: worktree child must write inside its isolated worktree'
               : 'Cybertron: child write target escapes project workspace'
@@ -677,11 +816,28 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
     const toolName = execToolName(exec)
     const args = execArgs(exec)
     const hostId = hostIdOf(exec)
+    const binding = resolveChildBinding(exec)
+    const callerRole = binding?.role || roleOfAgent(exec?.agent)
+    const childSessionId = binding?.child_session_id || hostId
+    const isChildToolCall = toolName !== 'subagent' && (Boolean(binding) || (callerRole !== null && callerRole !== 'prima'))
+
+    if (isChildToolCall) {
+      try {
+        circuitBreaker.check(childSessionId, toolName, args)
+      } catch (err) {
+        return { kind: 'deny', reason: err.message }
+      }
+    }
+
+    const denyChild = reason => {
+      if (isChildToolCall) {
+        circuitBreaker.recordFailure(childSessionId, toolName, args)
+      }
+      return { kind: 'deny', reason }
+    }
 
     if (toolName === 'subagent') {
-      const parentBinding = resolveChildBinding(exec)
-      const callerRole = roleOfAgent(exec?.agent)
-      if (parentBinding || (callerRole !== null && callerRole !== 'prima')) {
+      if (binding || (callerRole !== null && callerRole !== 'prima')) {
         return { kind: 'deny', reason: 'Only prima may dispatch a Cybertron subagent' }
       }
       const project = await projectOf(exec)
@@ -732,8 +888,9 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
       }
       const role = args.role || args.agentID || args.agent || args.agentId || parsed.role || node.role
       const callId = nextCallId(exec)
-      const activeEntry = (state.active_dispatches || []).find(item => item.node_id !== parsed.nodeId)
-      const before = await callBridge('before', project, {
+      let currentState = state
+      let activeEntry = (currentState.active_dispatches || []).find(item => item.node_id !== parsed.nodeId)
+      let before = await callBridge('before', project, {
         run_id: runId,
         node_id: parsed.nodeId,
         role,
@@ -741,7 +898,41 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
         call_id: callId,
         active_token: activeEntry?.token,
       }, exec?.signal, config)
+      const deadline = Date.now() + 5000
+      while (before.deferred === 'writer_binding' && Date.now() < deadline && !exec?.signal?.aborted) {
+        await new Promise(resolve => {
+          const onAbort = () => {
+            clearTimeout(timer)
+            resolve()
+          }
+          const timer = setTimeout(() => {
+            exec?.signal?.removeEventListener?.('abort', onAbort)
+            resolve()
+          }, 100)
+          exec?.signal?.addEventListener?.('abort', onAbort, { once: true })
+        })
+        if (exec?.signal?.aborted) break
+        currentState = await callBridge('state', project, { run_id: runId }, exec?.signal, config)
+        activeEntry = (currentState.active_dispatches || []).find(item => item.node_id !== parsed.nodeId)
+        before = await callBridge('before', project, {
+          run_id: runId,
+          node_id: parsed.nodeId,
+          role,
+          card: node.card || parsed.card,
+          call_id: callId,
+          active_token: activeEntry?.token ?? before.token,
+        }, exec?.signal, config)
+      }
+      if (exec?.signal?.aborted) {
+        return { kind: 'deny', reason: 'tool call aborted' }
+      }
       if (before.rejected) {
+        if (before.needs_grant) {
+          return {
+            kind: 'deny',
+            reason: `Cybertron: grant required for ${before.node_id || parsed.nodeId}: ${before.needs_grant.join(', ')}; call cy_escalate, then cy_ask for human approval`,
+          }
+        }
         return { kind: 'deny', reason: before.reason || `Cannot dispatch node ${parsed.nodeId}` }
       }
       const dispatch = {
@@ -757,7 +948,7 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
         write_scope: before.write_scope || node.write_scope || [],
         external_scope: before.external_scope || node.external_scope || [],
         requires: before.requires || node.requires || [],
-        access_mode: before.access_mode || state.access_mode || 'workspace-write',
+        access_mode: before.access_mode || currentState.access_mode || 'workspace-write',
         worktree_path: before.worktree_path || null,
         worktree_branch: before.worktree_branch || null,
         parentSessionId: hostId,
@@ -789,35 +980,71 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
       return pass()
     }
 
-    const binding = resolveChildBinding(exec)
     if (binding && binding.kind === 'node') {
       if (WRITE_TOOLS.has(toolName) || SHELL_TOOLS.has(toolName)) {
-        const mappedTool = SHELL_TOOLS.has(toolName) ? 'shell' : (toolName === 'write' ? 'write' : 'edit')
-        const gate = await callBridge('gate_tool', binding.project, {
-          run_id: binding.run_id,
-          node_id: binding.node_id,
-          tool: mappedTool,
-          input: args,
-          call_id: binding.call_id,
-        }, exec?.signal, config)
-        if (gate.action === 'needs_grant') {
-          return {
-            kind: 'deny',
-            reason: `Cybertron: grant required (${gate.kinds.join(', ')}) for node ${gate.node_id}; ask Prima to call cy_escalate, then cy_ask`,
+        const isShell = SHELL_TOOLS.has(toolName)
+        const mappedTool = isShell ? 'shell' : (toolName === 'write' ? 'write' : 'edit')
+        let inferred = []
+        let gateInput = args
+
+        if (isShell) {
+          const command = extractShellCommand(exec)
+          if (command && isDangerousCommand(command) && binding.access_mode !== 'danger-full-access') {
+            return denyChild(`Cybertron: dangerous command requires explicit approval: ${command}`)
+          }
+          if (command) {
+            inferred = inferGrantKinds(binding.project, 'shell', { command })
+            gateInput = { ...args, command }
+          }
+        } else {
+          const canonicalProject = existsSync(binding.project)
+            ? realpathSync(binding.project)
+            : path.resolve(binding.project)
+          const targets = extractWriteTargets(exec)
+          const kinds = new Set()
+          let triggerTarget = null
+          for (const rawTarget of targets) {
+            const canonicalTarget = canonicalizeTarget(binding.worktree_path || binding.project, rawTarget)
+            const targetForInfer = canonicalTarget || rawTarget
+            if (binding.worktree_path && canonicalTarget && !outsideDirectory(binding.worktree_path, canonicalTarget)) {
+              continue
+            }
+            const targetKinds = inferGrantKinds(canonicalProject, mappedTool, { filePath: targetForInfer })
+            for (const kind of targetKinds) {
+              kinds.add(kind)
+              if (!triggerTarget) triggerTarget = targetForInfer
+            }
+          }
+          inferred = [...kinds]
+          if (triggerTarget) {
+            gateInput = { ...args, filePath: triggerTarget }
           }
         }
+
+        if (inferred.length > 0) {
+          const gate = await callBridge('gate_tool', binding.project, {
+            run_id: binding.run_id,
+            node_id: binding.node_id,
+            tool: mappedTool,
+            input: gateInput,
+            call_id: binding.call_id,
+          }, exec?.signal, config)
+          if (gate.action === 'needs_grant') {
+            return denyChild(
+              `Cybertron: grant required (${gate.kinds.join(', ')}) for node ${gate.node_id}. Stop immediately and report this to prima so prima can request human approval via cy_escalate and cy_ask; do not retry.`,
+            )
+          }
+        }
+
         if (binding.access_mode === 'danger-full-access') {
           const verdict = await callBridge('intercept', binding.project, {
             run_id: binding.run_id,
             node_id: binding.node_id,
             tool: mappedTool,
-            input: args,
+            input: gateInput,
           }, exec?.signal, config)
           if (verdict.action === 'confirm') {
-            return {
-              kind: 'deny',
-              reason: `Cybertron: full-access dangerous action requires confirmation. ${verdict.instruction}`,
-            }
+            return denyChild(`Cybertron: full-access dangerous action requires confirmation. ${verdict.instruction}`)
           }
         }
       }
@@ -895,6 +1122,7 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
     if (!binding) return null
     if (binding.call_id) activeDispatches.delete(binding.call_id)
     if (binding.child_session_id) {
+      circuitBreaker.recordSuccess(binding.child_session_id)
       if (binding.kind === 'planner') {
         resumableBindings.set(binding.child_session_id, { ...binding })
       }
@@ -940,29 +1168,40 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
 
   async function onToolResult(exec, result) {
     const toolName = execToolName(exec)
-    if (READ_TOOLS.has(toolName) && !result?.isError) {
+    if (toolName !== 'subagent') {
       const binding = resolveChildBinding(exec)
-      if (binding?.kind === 'node' && ['micronus-prime', 'liege-maximo'].includes(binding.role)) {
-        const baseDir = binding.worktree_path || binding.project
-        for (const candidate of extractReadCandidates(exec)) {
-          const canonical = canonicalizeTarget(baseDir, candidate)
-          if (canonical && !outsideDirectory(binding.project, canonical)
-              && existsSync(canonical) && lstatSync(canonical).isFile()) {
-            try {
-              await callBridge('review_read', binding.project, {
-                run_id: binding.run_id,
-                call_id: binding.call_id,
-                child_session_id: binding.child_session_id || hostIdOf(exec),
-                path: canonical,
-                output_sha256: digestText(result?.value ?? result ?? ''),
-              }, exec?.signal, config)
-            } catch { /* non-fatal review read observation */ }
+      const role = binding?.role || roleOfAgent(exec?.agent)
+      const isChildTool = Boolean(binding) || (role !== null && role !== 'prima')
+      if (isChildTool) {
+        const childSessionId = binding?.child_session_id || hostIdOf(exec)
+        if (result?.isError || result?.error || result?.status === 'error') {
+          circuitBreaker.recordFailure(childSessionId, toolName, execArgs(exec))
+        } else {
+          circuitBreaker.recordSuccess(childSessionId)
+        }
+      }
+      if (READ_TOOLS.has(toolName) && !result?.isError) {
+        if (binding?.kind === 'node' && ['micronus-prime', 'liege-maximo'].includes(binding.role)) {
+          const baseDir = binding.worktree_path || binding.project
+          for (const candidate of extractReadCandidates(exec)) {
+            const canonical = canonicalizeTarget(baseDir, candidate)
+            if (canonical && !outsideDirectory(binding.project, canonical)
+                && existsSync(canonical) && lstatSync(canonical).isFile()) {
+              try {
+                await callBridge('review_read', binding.project, {
+                  run_id: binding.run_id,
+                  call_id: binding.call_id,
+                  child_session_id: binding.child_session_id || hostIdOf(exec),
+                  path: canonical,
+                  output_sha256: digestText(result?.value ?? result ?? ''),
+                }, exec?.signal, config)
+              } catch { /* non-fatal review read observation */ }
+            }
           }
         }
       }
       return null
     }
-    if (toolName !== 'subagent') return null
     // Real DSH async activations settle in `subagent/end`, not immediately when `subagent` returns { kind: 'activation' }.
     if (!result?.isError && (result?.kind === 'activation' || result?.value?.kind === 'activation')) return null
 

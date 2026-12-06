@@ -1250,11 +1250,13 @@ class V6HostBridge:
         node_ids = list(graph.nodes)
         for index, left_id in enumerate(node_ids):
             left = graph.nodes[left_id]
-            if not left.write_scope:
+            left_scopes = (*left.write_scope, *left.external_scope)
+            if not left_scopes:
                 continue
             for right_id in node_ids[index + 1:]:
                 right = graph.nodes[right_id]
-                if right.write_scope and scopes_overlap(left.write_scope, right.write_scope):
+                right_scopes = (*right.write_scope, *right.external_scope)
+                if right_scopes and scopes_overlap(left_scopes, right_scopes):
                     add("warning", "scope.overlap",
                         f"{left_id} and {right_id} share write scope; the scheduler serializes "
                         "overlapping writers, so verify the dependency order", left_id)
@@ -2367,6 +2369,14 @@ class V6HostBridge:
         use_worktree = node is not None and self._should_use_worktree(graph, node)
         started_by_call = {event.get("call_id"): event for event in all_events
                            if event["type"] == "dispatch.started" and event.get("call_id")}
+        def _is_writer_node(candidate: PlanNode) -> bool:
+            return bool(
+                candidate.write_scope
+                or candidate.external_scope
+                or (graph.access_mode == "danger-full-access" and candidate.kind == "task")
+            )
+
+        is_writer = node is not None and _is_writer_node(node)
         if node is None or node_id not in state["ready_nodes"]:
             reason = "node is not ready"
         elif node_id in state["external_stops"]:
@@ -2377,8 +2387,8 @@ class V6HostBridge:
             reason = "host tool call ID is required"
         elif any(event.get("call_id") == call_id for event in all_events):
             reason = "host tool call ID already used"
-        elif node is not None and node.write_scope and not use_worktree and any(
-                self._graph(run_id).nodes[entry["node_id"]].write_scope
+        elif is_writer and not use_worktree and any(
+                _is_writer_node(graph.nodes[entry["node_id"]])
                 and not started_by_call.get(entry["call_id"], {}).get("worktree_path")
                 and not any(event["type"] == "dispatch.bound" and event.get("call_id") == entry["call_id"]
                             for event in all_events)

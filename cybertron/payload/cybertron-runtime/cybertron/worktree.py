@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import subprocess
@@ -79,9 +80,15 @@ def has_parallel_writers(graph: PlanGraph) -> bool:
     return False
 
 
-def _sanitize_segment(value: str, fallback: str) -> str:
-    cleaned = _SAFE_NAME_RE.sub("-", (value or "").strip()).strip("-.")
-    return (cleaned or fallback)[:48]
+def _sanitize_segment(value: str, fallback: str, *, disambiguate: bool = False) -> str:
+    raw = value or ""
+    cleaned = _SAFE_NAME_RE.sub("-", raw.strip()).strip("-.")
+    base = cleaned or fallback
+    if disambiguate and (cleaned != raw or len(cleaned) > 40):
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+        prefix = base[:39].rstrip("-.") or fallback[:39]
+        return f"{prefix}-{digest}"[:48]
+    return base[:48]
 
 
 def create_worktree(project: Path, run_id: str, slug: str, node_id: str) -> WorktreeInfo:
@@ -94,7 +101,7 @@ def create_worktree(project: Path, run_id: str, slug: str, node_id: str) -> Work
     base_branch = branch_res.stdout.strip() or "HEAD"
 
     safe_slug = _sanitize_segment(slug, "run")
-    safe_node = _sanitize_segment(node_id, "node")
+    safe_node = _sanitize_segment(node_id, "node", disambiguate=True)
     worktree_path = root / ".cybertron" / "worktrees" / run_id / safe_node
     if worktree_path.exists() or worktree_path.is_symlink():
         remove_worktree(root, worktree_path)

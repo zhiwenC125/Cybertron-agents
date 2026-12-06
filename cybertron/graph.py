@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import posixpath
 import re
 from fnmatch import fnmatchcase
 from dataclasses import dataclass, field
@@ -33,6 +34,15 @@ CAPABILITY_CATALOG: Mapping[str, Mapping[str, Tuple[str, ...]]] = MappingProxyTy
     capability: MappingProxyType({role.agent_id: role.write_roots})
     for role in PRIME_ROLES.values() for capability in role.capabilities
 })
+
+
+def _hard_denied_scope(scope: str) -> bool:
+    slashed = scope.replace("\\", "/")
+    stripped = slashed
+    while stripped.startswith("./"):
+        stripped = stripped[2:]
+    norm = posixpath.normpath(slashed) if slashed else slashed
+    return hard_denied(scope) or hard_denied(stripped) or hard_denied(norm)
 
 
 def _scope_allowed(scope: str, roots: Tuple[str, ...]) -> bool:
@@ -255,7 +265,7 @@ class PlanGraph:
             if node.external_scope:
                 raise GraphRejected("danger-full-access declares outside paths in write_scope; "
                                     "external_scope is only for workspace-write")
-            if any(hard_denied(scope) for scope in node.write_scope):
+            if any(_hard_denied_scope(scope) for scope in node.write_scope):
                 raise GraphRejected("write_scope targets generated config, VCS, or run state")
             return
         if any(is_external_scope(scope) for scope in node.write_scope):

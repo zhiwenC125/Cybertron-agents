@@ -130,7 +130,7 @@ const NODE_SCHEMA = {
     check_target: { type: 'string', description: 'Fixed check target for kind=verify (e.g. test, lint, build, sim) or diagnose.' },
     expected_content: { type: 'string', description: 'ONLY for a single-file delivery whose literal byte-for-byte text was explicitly specified by the user (e.g. notes.md with one fixed sentence). OMIT for normal code/test implementation nodes; setting it pins a strict SHA-256 hash and rejects semantically valid implementations that differ by even one byte.' },
   },
-  required: ['node_id', 'kind', 'capability', 'role', 'objective', 'write_scope', 'acceptance', 'verifiers'],
+  required: ['node_id', 'capability', 'role', 'objective'],
   additionalProperties: false,
 }
 
@@ -517,7 +517,7 @@ export function apply(ctx, config = {}) {
         constraints: args.constraints || {},
         reason: args.reason || '',
         ttl_seconds: args.ttl_seconds,
-        mode: args.mode || 'once',
+        mode: args.mode || undefined,
       }, exec?.signal, config)
       if (result?.request_id) {
         gov.setPendingGrant(hostIdOf(exec), result.request_id)
@@ -692,7 +692,7 @@ export function apply(ctx, config = {}) {
         call_id: binding?.call_id,
       }, exec?.signal, config)
       if (result.status === 'needs_grant') {
-        throw new Error('Cybertron: dangerous.confirm grant required; ask Prima to call cy_escalate(kind=dangerous.confirm, node_id=...) then cy_ask')
+        throw new Error(`Cybertron: dangerous.confirm grant required for node ${nodeId}. You cannot call cy_escalate or cy_ask; stop immediately and return this blocker to prima without retrying.`)
       }
       return jsonResult(result)
     },

@@ -156,6 +156,56 @@ class GovernanceModesV6Tests(unittest.TestCase):
             with self.assertRaises(HostBridgeError):
                 bridge.delete_path(state["run_id"], "del", str(project / ".cybertron" / "project.json"))
 
+    def test_external_scope_and_danger_empty_scope_writer_binding_and_plan_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory).resolve()
+            ext_dir = project.parent / f"{project.name}-ext"
+            ext_dir.mkdir()
+            try:
+                ext_a = str(ext_dir / "a.md")
+                ext_b = str(ext_dir / "b.md")
+                bridge = V6HostBridge(project)
+                state = bridge.plan([
+                    {
+                        "node_id": "e1", "kind": "task", "capability": "doc.write", "role": "alpha-trion",
+                        "objective": "Write ext A1", "external_scope": [ext_a],
+                    },
+                    {
+                        "node_id": "e2", "kind": "task", "capability": "doc.write", "role": "alpha-trion",
+                        "objective": "Write ext A2", "external_scope": [ext_a],
+                    },
+                    {
+                        "node_id": "e3", "kind": "task", "capability": "doc.write", "role": "alpha-trion",
+                        "objective": "Write ext B", "external_scope": [ext_b],
+                    },
+                ], "ses-ext-overlap", adaptive_verification=True)
+                findings = bridge._plan_review(bridge._graph(state["run_id"]), host="opencode")["findings"]
+                self.assertTrue(any(f["code"] == "scope.overlap" and "e1" in f["message"] and "e2" in f["message"]
+                                    for f in findings))
+
+                nodes_by_id = {n["node_id"]: n for n in state["nodes"]}
+                b1 = bridge.before(state["run_id"], "e1", "alpha-trion", nodes_by_id["e1"]["card"], "call-e1")
+                self.assertEqual(b1["status"], "running")
+                b3 = bridge.before(state["run_id"], "e3", "alpha-trion", nodes_by_id["e3"]["card"], "call-e3")
+                self.assertTrue(b3.get("rejected"))
+                self.assertEqual(b3.get("deferred"), "writer_binding")
+
+                danger_state = bridge.plan([
+                    {
+                        "node_id": "d1", "kind": "task", "capability": "code.write", "role": "solus-prime",
+                        "objective": "Task 1",
+                    },
+                    {
+                        "node_id": "d2", "kind": "task", "capability": "code.write", "role": "solus-prime",
+                        "objective": "Task 2",
+                    },
+                ], "ses-danger-empty", access_mode="danger-full-access")
+                self.assertEqual(danger_state["ready_nodes"], ["d1"])
+            finally:
+                for p in ext_dir.iterdir():
+                    p.unlink()
+                ext_dir.rmdir()
+
 @unittest.skipIf(os.environ.get("CYBERTRON_SANDBOX") == "1",
                  "MacOSSandboxRunner denies /dev for git; verified in host unittest suite")
 class GovernanceModesGitTests(unittest.TestCase):
