@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
                 data["run_id"], data["node_id"], data["kind"],
                 data.get("scope"), data.get("constraints"),
                 data.get("reason", ""), data.get("ttl_seconds"),
-                data.get("mode", "once"))
+                data.get("mode"))
         elif args.operation == "grant_approve":
             result = bridge.grant_approve(
                 data["run_id"], data["request_id"],

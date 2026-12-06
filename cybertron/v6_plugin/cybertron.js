@@ -6,7 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { nativeDispatch, childSession, nativeToolStatus, childPermissionRules, samePermissionRules,
-  outsideProject, toolPath, externalFileState, runIsTerminal, reviewerPathDenied } from './hook_logic.mjs';
+  outsideProject, toolPath, externalFileState, runIsTerminal, reviewerPathDenied,
+  LIGHT_DIRECT_ROLES, readGovernanceMode, defaultGrantMode, inferGrantKinds,
+  isDangerousCommand, directLightPermissionRules, createCircuitBreaker } from './hook_logic.mjs';
 import shellPolicy from './shell_policy.mjs';
 
 const pluginDirectory = path.dirname(fileURLToPath(import.meta.url));
@@ -135,7 +137,7 @@ const nodeInput = {
     expected_content: { type: 'string',
       description: 'ONLY for a single-file delivery whose exact literal text was explicitly requested by the user (include trailing newline if requested). OMIT for normal code or test implementation nodes.' },
   },
-  required: ['node_id', 'kind', 'capability', 'role', 'objective', 'write_scope', 'acceptance', 'verifiers'],
+  required: ['node_id', 'capability', 'role', 'objective'],
   additionalProperties: false,
 };
 
@@ -145,6 +147,7 @@ export default Plugin.define({
     const project = ctx.location.project.canonical;
     const externalWrites = new Map();
     const requests = new Map();
+    const circuitBreaker = createCircuitBreaker();
     const interruptionEvents = new AbortController();
     const externalWriteKey = (session, call) => JSON.stringify([session, call]);
     const recordExternalWrite = (write, outcome, detail) =>
@@ -564,7 +567,7 @@ export default Plugin.define({
             run_id, node_id: input.node_id, kind: input.kind,
             scope: input.scope || {}, constraints: input.constraints || {},
             reason: input.reason || '', ttl_seconds: input.ttl_seconds,
-            mode: input.mode || 'once',
+            mode: input.mode || defaultGrantMode(input.kind, readGovernanceMode(project)),
           }, context.signal);
           await ctx.storage.set(`grant_request/${context.sessionID}`, result.request_id);
           return { content: JSON.stringify(result) };
@@ -749,7 +752,7 @@ export default Plugin.define({
             call_id: binding.call_id,
           }, context.signal);
           if (result.status === 'needs_grant')
-            throw new Error('Cybertron: dangerous.confirm grant required; call cy_escalate(kind=dangerous.confirm, node_id=...) then cy_ask');
+            throw new Error(`Cybertron: dangerous.confirm grant required for node ${binding.node_id}. You cannot call cy_escalate or cy_ask; stop immediately and return this blocker to prima.`);
           return { content: JSON.stringify(result) };
         },
       });
@@ -778,12 +781,18 @@ export default Plugin.define({
     await ctx.tool.hook('execute.before', async event => {
       const childBinding = await ctx.storage.get(`child/${event.sessionID}`);
       const actorRole = event.agent || (await ctx.session.get({ sessionID: event.sessionID }))?.agent;
-      if (shellPolicy.cybertronRoles.includes(actorRole) && !ENTRY_ROLES.has(actorRole) && !childBinding) {
+      const governanceMode = readGovernanceMode(project);
+      const isDirectLight = governanceMode === 'light' && LIGHT_DIRECT_ROLES.has(actorRole) && !childBinding;
+      if (shellPolicy.cybertronRoles.includes(actorRole)) {
+        circuitBreaker.check(event.sessionID, event.tool, event.input);
+      }
+      try {
+      if (shellPolicy.cybertronRoles.includes(actorRole) && !ENTRY_ROLES.has(actorRole) && !childBinding && !isDirectLight) {
         throw new Error(`Cybertron: ${actorRole} cannot run directly without a Prima dispatch; switch to prima or thirteenth`);
       }
       const boundRun = childBinding?.run_id || await ctx.storage.get(`run/${event.sessionID}`);
       const boundAccess = await ctx.storage.get(`access/${event.sessionID}`)
-        || childBinding?.access_mode;
+        || childBinding?.access_mode || (isDirectLight ? 'workspace-write' : undefined);
       const rawWritePath = event.input?.path ?? event.input?.filePath;
       let boundBase = childBinding?.worktree_path || project;
       if (childBinding?.worktree_path && typeof rawWritePath === 'string' && !path.isAbsolute(rawWritePath)) {
@@ -795,8 +804,12 @@ export default Plugin.define({
       }
       const writeTarget = ['write', 'edit'].includes(event.tool)
         ? toolPath(boundBase, rawWritePath) : null;
-      if (writeTarget && shellPolicy.cybertronRoles.includes(event.agent)) {
+      if (writeTarget && shellPolicy.cybertronRoles.includes(actorRole)) {
         if (boundAccess === 'read-only') throw new Error('This run is read-only');
+        if (isDirectLight && actorRole === 'onyx-prime')
+          throw new Error('Cybertron: onyx-prime is read-only even in light mode');
+        if (isDirectLight && outsideProject(project, writeTarget))
+          throw new Error('Cybertron: external file writes require prima/host single-file approval');
         if (existsSync(writeTarget) && lstatSync(writeTarget).nlink > 1 &&
             lstatSync(writeTarget).isFile()) throw new Error('Cybertron cannot edit a hard-linked file');
         let ancestor = writeTarget;
@@ -820,7 +833,7 @@ export default Plugin.define({
           if (event.input && typeof event.input.filePath === 'string') event.input.filePath = canonical;
         }
       }
-      if (event.tool === 'write' && writeTarget && childBinding?.external_scope.length && outsideProject(project, writeTarget)) {
+      if (['write', 'edit'].includes(event.tool) && writeTarget && childBinding?.external_scope.length && outsideProject(project, writeTarget)) {
         if (typeof ctx.permission?.hook !== 'function' || !event.id ||
             !await ctx.storage.get(`bound/${event.sessionID}`))
           throw new Error('External write needs a verified OpenCode child permission binding');
@@ -830,10 +843,20 @@ export default Plugin.define({
         const canonical = path.join(realpathSync(path.dirname(writeTarget)), path.basename(writeTarget));
         if (canonical !== declared)
           throw new Error(`External write is restricted to ${declared}`);
-        if (typeof event.input.content !== 'string')
-          throw new Error('External write requires exact text content');
+        let payloadDigest;
+        if (event.tool === 'write') {
+          if (typeof event.input.content !== 'string')
+            throw new Error('External write requires exact text content');
+          payloadDigest = contentDigest(event.input.content);
+        } else {
+          payloadDigest = contentDigest(JSON.stringify({
+            oldString: event.input?.oldString ?? '',
+            newString: event.input?.newString ?? '',
+            target: declared,
+          }));
+        }
         const receipt = { run_id: childBinding.run_id, call_id: childBinding.call_id,
-          tool_call_id: event.id, target: declared, content_sha256: contentDigest(event.input.content) };
+          tool_call_id: event.id, target: declared, content_sha256: payloadDigest };
         if ([...externalWrites.values()].some(active => active.receipt.target === declared))
           throw new Error('An exact-file write is already active for this target');
         const key = externalWriteKey(event.sessionID, event.id);
@@ -843,7 +866,9 @@ export default Plugin.define({
           const status = await recordExternalWrite(write, 'inspect');
           if (status.outcome !== 'available')
             throw new Error(`Previous external write outcome: ${status.outcome}. Do not retry this action.`);
-          event.input.path = declared;
+          if (typeof event.input.path === 'string') event.input.path = declared;
+          if (typeof event.input.filePath === 'string') event.input.filePath = declared;
+          if (!event.input.path && !event.input.filePath) event.input.path = declared;
           return;
         } catch (error) {
           externalWrites.delete(key);
@@ -851,7 +876,8 @@ export default Plugin.define({
         }
       }
       if (boundRun && ['bash', 'shell', 'write', 'edit'].includes(event.tool)) {
-        const dispatch = childBinding?.call_id
+        const inferredKinds = inferGrantKinds(project, event.tool, event.input);
+        const dispatch = inferredKinds.length && childBinding?.call_id
           ? await ctx.storage.get(`dispatch/${childBinding.call_id}`) : null;
         if (dispatch?.node_id) {
           const gate = await bridge('gate_tool', project, {
@@ -860,7 +886,7 @@ export default Plugin.define({
             call_id: childBinding?.call_id,
           }, event.signal);
           if (gate.action === 'needs_grant')
-            throw new Error(`Cybertron: grant required (${gate.kinds.join(', ')}) for node ${gate.node_id}; call cy_escalate, then cy_ask`);
+            throw new Error(`Cybertron: grant required (${gate.kinds.join(', ')}) for node ${gate.node_id}. Stop immediately and report this to prima so prima can request human approval via cy_escalate and cy_ask.`);
         }
       }
       if (boundRun && boundAccess === 'danger-full-access' &&
@@ -891,13 +917,7 @@ export default Plugin.define({
         }
       }
       if (event.tool === 'shell' || event.tool === 'bash') {
-        const role = event.agent || (await ctx.session.get({ sessionID: event.sessionID }))?.agent;
-        const policy = shellPolicy.roles?.[role];
-        if (!policy) {
-          if ((shellPolicy.cybertronRoles || []).includes(role))
-            throw new Error(`Cybertron: ${role} has no shell allow-list`);
-          return;
-        }
+        const role = actorRole;
         const command = typeof event.input === 'string'
           ? event.input : (event.input?.command ?? event.input?.cmd);
         if (typeof command !== 'string' || !command.trim())
@@ -905,6 +925,22 @@ export default Plugin.define({
         if (/[\n\r;|&<>`]|\$\(/.test(command)) {
           await ctx.storage.set(`tool_error/${event.sessionID}`, true);
           throw new Error('Cybertron: shell chaining, redirection, or substitution is denied');
+        }
+        if (isDangerousCommand(command)) {
+          await ctx.storage.set(`tool_error/${event.sessionID}`, true);
+          throw new Error(`Cybertron: dangerous command requires explicit approval: ${command}`);
+        }
+        if (isDirectLight) {
+          const kinds = inferGrantKinds(project, event.tool, event.input);
+          if (kinds.some(kind => ['vcs.push', 'device', 'deploy', 'pkg.install'].includes(kind)))
+            throw new Error(`Cybertron: ${kinds.join(', ')} requires human approval via prima`);
+          return;
+        }
+        const policy = shellPolicy.roles?.[role];
+        if (!policy) {
+          if ((shellPolicy.cybertronRoles || []).includes(role))
+            throw new Error(`Cybertron: ${role} has no shell allow-list`);
+          return;
         }
         const verdict = shellVerdict(policy, command);
         if (verdict === 'deny') {
@@ -920,7 +956,7 @@ export default Plugin.define({
         return;
       }
       if (event.tool !== 'subagent') return;
-      const actor = event.agent || (await ctx.session.get({ sessionID: event.sessionID })).agent;
+      const actor = actorRole;
       const target = event.input?.agentID || event.input?.agent || event.input?.agentId;
       if (actor !== 'prima') {
         if (shellPolicy.cybertronRoles.includes(actor) || shellPolicy.cybertronRoles.includes(target))
@@ -982,11 +1018,25 @@ export default Plugin.define({
         worktree_path: result.worktree_path || null,
         worktree_branch: result.worktree_branch || null,
         started_ms: Date.now(), parent_session_id: event.sessionID });
+      } catch (err) {
+        if (!err?.isCircuitBreaker && shellPolicy.cybertronRoles.includes(actorRole)) {
+          circuitBreaker.recordFailure(event.sessionID, event.tool, event.input);
+        }
+        throw err;
+      }
     });
     await ctx.tool.hook('execute.after', async event => {
+      const actorRole = event.agent || (await ctx.session.get({ sessionID: event.sessionID }))?.agent;
+      if (shellPolicy.cybertronRoles.includes(actorRole)) {
+        if (event.status === 'error' || event.error) {
+          circuitBreaker.recordFailure(event.sessionID, event.tool, event.input);
+        } else if (event.status === 'completed') {
+          circuitBreaker.recordSuccess(event.sessionID);
+        }
+      }
       const key = externalWriteKey(event.sessionID, event.id);
       const write = externalWrites.get(key);
-      if (write && event.tool === 'write') {
+      if (write && ['write', 'edit'].includes(event.tool)) {
         externalWrites.delete(key);
         if (event.status === 'completed' && write.approval === 'approved') {
           await recordExternalWrite(write, 'applied');
@@ -1148,6 +1198,7 @@ export default Plugin.define({
     await ctx.session.hook('context', async event => {
       if (!shellPolicy.cybertronRoles.includes(event.agent)) return;
       const session = await ctx.session.get({ sessionID: event.sessionID });
+      const governanceMode = readGovernanceMode(project);
       if (event.agent === 'thirteenth') {
         const handoff = session.parentID && await ctx.storage.get(`planning-request/${session.parentID}`);
         if (session.parentID && !handoff) throw new Error('Planner has no active handoff from prima');
@@ -1157,6 +1208,9 @@ export default Plugin.define({
         event.system.push({ type: 'text', text: handoff?.run_id
           ? `Cybertron replanning: call cy_state for run ${handoff.run_id} revision ${handoff.plan_revision}. Use cy_plan with operation {op: "revise", op_id, plan_revision, reason, nodes, retry_nodes}. Supply only changed/new nodes. Keep the goal, acceptance criteria, and authorized scopes. Preserve unrelated receipts. Retry failed checks after fixing their inputs.`
           : 'Cybertron planning: submit clear requests directly. Ask a native question only for a consequential ambiguity. For one exact Markdown document use alpha-trion, kind task, capability doc.write, verifiers ["scope_guard"], expected_content, and one artifact criterion bound by satisfies. For a clear one-file fix with existing regression tests, use template {type:"bug_fix", objective, write_scope:[exact file]} and satisfies {fix:[artifact and test criterion IDs]}. It produces one solus-prime task and runs the fixed test in the kernel. Omit review, accept, and diagnose for that case unless the user explicitly requests an independent judgment or has a concrete diagnostic need. Use forbidden_paths to protect tests from edits; a forbidden test.write capability would also forbid running the fixed test. For known cross-module or high-risk changes, plan disjoint implementations with only actual dependencies, a review.l2 node covering every affected producer, and an accept node depending on that reviewer. Attach routine tests to the implementations with verifiers ["scope_guard", "test"] and bind test criteria there. The kernel executes the test once for shared inputs and supplies its receipt to both judgment roles. Omit fixed verify nodes for routine tests. Supply kind on every explicit node. Submit narrow scopes. Prima takes over in this session.' });
+        event.system.push({ type: 'text', text: governanceMode === 'light'
+          ? 'Cybertron governance_mode=light: solus-prime may update both source and test files in a single node when convenient; omit L2/accept nodes for routine software tasks unless requested or touching firmware/device.'
+          : `Cybertron governance_mode=${governanceMode}: follow standard/strict separation and verification requirements.` });
         if (original && !handoff?.run_id) event.system.push({ type: 'text', text:
           'Original user request, which takes precedence over assumptions in the handoff: ' + JSON.stringify(original) });
         const knowledgeDir = path.join(project, '.cybertron', 'knowledge');
@@ -1179,6 +1233,22 @@ export default Plugin.define({
       if (event.agent !== 'prima') {
         const parentRun = session.parentID && await ctx.storage.get(`run/${session.parentID}`);
         if (!parentRun) {
+          if (governanceMode === 'light' && LIGHT_DIRECT_ROLES.has(event.agent)) {
+            if (!await ctx.storage.get(`direct-bound/${event.sessionID}`)) {
+              const permissions = directLightPermissionRules({ role: event.agent });
+              await ctx.session.update({ sessionID: event.sessionID, permissions });
+              await ctx.storage.set(`direct-bound/${event.sessionID}`, true);
+            }
+            for (const tool of ['cy_state', 'cy_runs', 'cy_resume', 'cy_worktree_merge',
+              'cy_milestone', 'cy_capabilities', 'cy_plan', 'cy_ask', 'cy_escalate',
+              'cy_new_run', 'cy_templates', 'cy_metrics', 'subagent', 'cy_verify',
+              'cy_review_reject', 'cy_check', 'cy_shell']) delete event.tools[tool];
+            event.system.push({
+              type: 'text',
+              text: `Cybertron light direct mode (${event.agent}): you may work directly inside the workspace. Hard red lines remain enforced (protected config/ledger paths, sensitive secret files, outside-project writes, and irreversible commands require prima/approval). Circuit breaker will stop repeated failed tool calls.`,
+            });
+            return;
+          }
           for (const name of Object.keys(event.tools || {})) delete event.tools[name];
           event.system.push({
             type: 'text',
@@ -1285,6 +1355,8 @@ export default Plugin.define({
         delete event.tools.cy_capabilities;
         delete event.tools.cy_plan;
         delete event.tools.cy_ask;
+        delete event.tools.cy_escalate;
+        delete event.tools.cy_new_run;
         delete event.tools.question;
         delete event.tools.cy_templates;
         delete event.tools.cy_metrics;
@@ -1318,7 +1390,7 @@ export default Plugin.define({
       delete event.tools.cy_check;
       delete event.tools.cy_shell;
       event.system.push({ type: 'text', text:
-        'Cybertron dispatcher: call cy_state first to discover a same-session plan. In another session, use cy_runs and cy_resume if the user wants to continue a persisted run. For a new request send the original user request to thirteenth. A clear one-file fix with existing tests should have one implementation node and a kernel-run test. Let the plan and actual risk determine additional review or acceptance. Follow next_actions and use each exact kernel card. Dispatch all ready independent nodes in the background before waiting with cy_state(wait=true). After a failed check keep dispatching unrelated ready nodes. When next_actions names thirteenth, give it the existing run ID, revision and failure evidence for a local revision. Pass existing kernel evidence to review and acceptance. Continue until the ledger completes, the user must decide, or the ledger identifies an unresolved blocker.' });
+        `Cybertron dispatcher (governance_mode=${governanceMode}): call cy_state first to discover a same-session plan. In another session, use cy_runs and cy_resume if the user wants to continue a persisted run. For a new request send the original user request to thirteenth. A clear one-file fix with existing tests should have one implementation node and a kernel-run test. Let the plan and actual risk determine additional review or acceptance. Follow next_actions and use each exact kernel card. Dispatch all ready independent nodes in the background before waiting with cy_state(wait=true). After a failed check keep dispatching unrelated ready nodes. When next_actions names thirteenth, give it the existing run ID, revision and failure evidence for a local revision. Pass existing kernel evidence to review and acceptance. Continue until the ledger completes, the user must decide, or the ledger identifies an unresolved blocker.` });
     });
     return () => interruptionEvents.abort();
   },

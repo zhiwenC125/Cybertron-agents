@@ -31,6 +31,8 @@ class WorktreeV6Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory).resolve()
             _init_repo(project)
+            (project / ".cybertron").mkdir(parents=True, exist_ok=True)
+            (project / ".cybertron" / "project.json").write_text('{"governance_mode": "strict"}', encoding="utf-8")
             bridge = V6HostBridge(project)
             state = bridge.plan([
                 {

@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatchcase
 from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from .access import (DEFAULT_ACCESS_MODE, hard_denied, is_external_scope, normalize_access_mode,
                      resolve_scope, slugify_title)
@@ -29,7 +29,7 @@ from .graph import GraphRejected, PlanGraph, PlanNode, _scope_allowed
 from .authority import can_escalate, denied_for_reviewer
 from .fenced_shell import ShellRejected, run_fenced_shell
 from .gates import Risk, diff_facts, diff_preview, risk_floor
-from .grants import (GRANT_KINDS, MAX_TTL_SECONDS, GrantRejected, binding_hash,
+from .grants import (GRANT_KINDS, IRREVERSIBLE_KINDS, MAX_TTL_SECONDS, GrantRejected, binding_hash,
                      clamp_ttl, covers, normalize_constraints, normalize_kind,
                      normalize_scope)
 from .intent import Intent, IntentRejected, coverage
@@ -237,7 +237,7 @@ class V6HostBridge:
     def grant_request(self, run_id: str, node_id: str, kind: str,
                       scope: dict | None = None, constraints: dict | None = None,
                       reason: str = "", ttl_seconds: int | None = None,
-                      mode: str = "once") -> dict:
+                      mode: str | None = None) -> dict:
         self._dir(run_id)
         try:
             kind = normalize_kind(kind)
@@ -246,6 +246,9 @@ class V6HostBridge:
             ttl = clamp_ttl(ttl_seconds)
         except GrantRejected as exc:
             raise HostBridgeError(str(exc)) from exc
+        if mode is None:
+            cfg = self._project_config()
+            mode = "once" if (kind in IRREVERSIBLE_KINDS or cfg.is_strict) else "run"
         if mode not in {"once", "run", "standing"}:
             raise HostBridgeError("grant mode must be once, run, or standing")
         if not (node_id == "*" and kind == "dangerous.confirm"):
@@ -509,6 +512,7 @@ class V6HostBridge:
                    node_ids: list[str | None], *, call_id: str | None = None,
                    diagnostic: bool = False, inline: bool = False,
                    project_root: Path | None = None) -> dict:
+        cfg = self._project_config()
         root = project_root or self.project
         inputs_before = check_inputs_digest(root, target)
         reusable = next((event for event in reversed(self.events(run_id))
@@ -522,7 +526,7 @@ class V6HostBridge:
             result["target"] = target
         else:
             try:
-                result = run_check(root, target)
+                result = run_check(root, target, in_place=cfg.in_place_checks)
             except (CheckRejected, OSError) as exc:
                 if not graph.planned_verification:
                     raise
@@ -620,8 +624,10 @@ class V6HostBridge:
             roots = effective_write_roots(self.project, name, cfg)
             if roots:
                 write_roots[name] = list(roots)
-        return {"roles": self.capabilities(), "checks": verification_tools(self.project),
+        return {"roles": self.capabilities(),
+                "checks": verification_tools(self.project, require_sandbox=not cfg.in_place_checks),
                 "write_roots": write_roots,
+                "governance_mode": cfg.governance_mode,
                 "project_config": cfg.summary(),
                 "knowledge": read_knowledge_summary(self.project),
                 "reviews": {"review.l1": "micronus-prime", "review.l2": "liege-maximo"},
@@ -734,6 +740,24 @@ class V6HostBridge:
         if not self._dispatch_has_grant(run_id, node_id, "dangerous.confirm", call_id):
             grant = self.check_grant(run_id, node_id, "dangerous.confirm", {})
             if grant is None:
+                cfg = self._project_config()
+                project_root = Path(self.project).resolve()
+                inside_project = target == project_root or project_root in target.parents
+                if cfg.allow_project_delete_without_grant and inside_project:
+                    rel = target.relative_to(project_root).as_posix()
+                    if not target.exists() and not target.is_symlink():
+                        self._append(run_id, "delete.absent", node_id=node_id, path=str(target))
+                        return {"status": "absent", "path": str(target)}
+                    if target.is_symlink():
+                        target.unlink()
+                    elif target.is_dir():
+                        shutil.rmtree(target)
+                    else:
+                        target.unlink()
+                    self._append(run_id, "delete.performed", node_id=node_id, path=str(target),
+                                 via="light_reversible")
+                    return {"status": "deleted", "path": str(target),
+                            "recoverable_hint": f"git checkout -- {rel}"}
                 return {"status": "needs_grant", "node_id": node_id,
                         "kind": "dangerous.confirm"}
             self.consume_grant(run_id, grant["grant_id"], node_id, None)
@@ -893,7 +917,8 @@ class V6HostBridge:
             ]
             self._apply_satisfies_map(node_objects, satisfies_map)
             graph_seed = PlanGraph(node_objects, access_mode=mode, intent=intent_obj,
-                                   extra_write_roots=extra_roots)
+                                   extra_write_roots=extra_roots,
+                                   allow_code_test_combined=cfg.allow_code_test_combined)
         elif template_id is not None:
             try:
                 template = load_template(self.project, template_id)
@@ -908,15 +933,31 @@ class V6HostBridge:
                 mode = graph_seed.access_mode
             self._apply_satisfies_map(node_objects, satisfies_map)
             graph_seed = PlanGraph(node_objects, access_mode=mode, intent=intent_obj,
-                                   extra_write_roots=extra_roots)
+                                   extra_write_roots=extra_roots,
+                                   allow_code_test_combined=cfg.allow_code_test_combined)
             request_class = request_class or template["request_class"]
         else:
+            raw_nodes = node_data if isinstance(node_data, list) else [node_data]
+            if cfg.is_light:
+                normalized_nodes = []
+                for item in raw_nodes:
+                    if isinstance(item, Mapping):
+                        entry = dict(item)
+                        entry.setdefault("kind", "task")
+                        entry.setdefault("write_scope", [])
+                        entry.setdefault("verifiers", ["scope_guard"])
+                        if not entry.get("acceptance"):
+                            entry["acceptance"] = [str(entry.get("objective") or "Task completed")]
+                        normalized_nodes.append(entry)
+                    else:
+                        normalized_nodes.append(item)
+                raw_nodes = normalized_nodes
             try:
-                node_objects = [PlanNode.from_dict(data) for data in
-                                (node_data if isinstance(node_data, list) else [node_data])]
+                node_objects = [PlanNode.from_dict(data) for data in raw_nodes]
                 self._apply_satisfies_map(node_objects, satisfies_map)
                 graph_seed = PlanGraph(node_objects, access_mode=mode, intent=intent_obj,
-                                       extra_write_roots=extra_roots)
+                                       extra_write_roots=extra_roots,
+                                       allow_code_test_combined=cfg.allow_code_test_combined)
             except (GraphRejected, TypeError) as exc:
                 raise HostBridgeError(str(exc)) from exc
         graph_seed.adaptive_verification = adaptive_verification and host == "opencode" and mode == "workspace-write"
@@ -1012,6 +1053,7 @@ class V6HostBridge:
         result["skipped_capabilities"] = list(skip or ())
         result["available_templates"] = self.template_hints(request_class)
         result["access_mode"] = mode
+        result["governance_mode"] = cfg.governance_mode
         result["title"] = title[:200]
         result["slug"] = slug
         return self._publish_plan(result)
@@ -1058,7 +1100,7 @@ class V6HostBridge:
 
         if not graph.nodes:
             add("blocking", "graph.empty", "the plan requires at least one node")
-        tools = verification_tools(self.project) if graph.planned_verification else {}
+        tools = verification_tools(self.project, require_sandbox=not self._project_config().in_place_checks) if graph.planned_verification else {}
         valid_targets = available_check_targets(self.project)
         test_tool = tools.get("test", {})
         python_tests_missing = (test_tool.get("profile") == "python"
@@ -1282,9 +1324,10 @@ class V6HostBridge:
         return {"approved": not blocking, "blocking": blocking, "findings": findings}
 
     def _adaptive_gates(self, risk: Risk) -> set[str]:
-        """Select native software checks from the detected profile and actual diff."""
+        """Select native software checks from the detected profile, risk, and governance tier."""
         if risk == Risk.DOCUMENT:
             return set()
+        cfg = self._project_config()
         try:
             gates = set(PROFILE_TOOLS[detect_profile(self.project)])
         except CheckRejected:
@@ -1292,8 +1335,13 @@ class V6HostBridge:
         if (self.project / "sim.resc").is_file() and (self.project / "sim.expect").is_file():
             if risk >= Risk.FIRMWARE:
                 gates.add("sim")
-        if risk >= Risk.INTERFACE:
+        if risk >= Risk.FIRMWARE:
             gates.update({"review.l2.full", "accept"})
+        elif risk >= Risk.INTERFACE:
+            if cfg.is_strict:
+                gates.update({"review.l2.full", "accept"})
+            elif cfg.is_standard:
+                gates.add("review.l2.light")
         return gates
 
     def _record_verification_scope(self, run_id: str, current: Snapshot) -> None:
@@ -1358,6 +1406,7 @@ class V6HostBridge:
                 "plan_sha256": digest, "state": state}
 
     def state(self, run_id: str) -> dict:
+        cfg = self._project_config()
         graph = self._graph(run_id)
         events = self.events(run_id)
         status = {node_id: "pending" for node_id in graph.nodes}
@@ -1567,7 +1616,7 @@ class V6HostBridge:
                     continue
                 stale = (node.kind == "verify" and node.check_target
                          and node.node_id not in passed_gate_nodes.get(node.check_target, ()))
-                if graph.adaptive_verification and not settled and (
+                if graph.adaptive_verification and not settled and not cfg.is_light and (
                         node.capability == "accept" or node.kind == "review"):
                     if "test" not in input_digests:
                         input_digests["test"] = self._check_inputs_digest("test")
@@ -1718,6 +1767,7 @@ class V6HostBridge:
                   "child_session_id": active["child_session_id"] if active else None,
                   "active_dispatches": list(active_calls.values()),
                   "access_mode": graph.access_mode,
+                  "governance_mode": cfg.governance_mode,
                   "host": self._host(run_id),
                   "evidence_level": metadata.get("evidence_level", "kernel-receipt"),
                   "title": metadata.get("title") or created.get("title"),
