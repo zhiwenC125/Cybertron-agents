@@ -476,7 +476,8 @@ class PlanGraph:
                       complete=complete, access_mode=self.access_mode,
                       intent=self.intent, planned_verification=planned_verification,
                       adaptive_verification=self.adaptive_verification,
-                      extra_write_roots=self.extra_write_roots)
+                      extra_write_roots=self.extra_write_roots,
+                      allow_code_test_combined=self.allow_code_test_combined)
         except (GraphRejected, KeyError, TypeError, ValueError, AttributeError) as exc:
             reason = str(exc) if isinstance(exc, GraphRejected) else "invalid operation payload"
             self.events.append({"type": "plan.op.rejected", "op_id": op_id, "reason": reason})

@@ -23,7 +23,8 @@ def main(argv: list[str] | None = None) -> int:
                                              "grant_revoke", "grants", "intercept",
                                              "gate_tool", "capabilities", "planning_tools", "verify_acceptance",
                                              "planning_handoff", "review_read", "delete_path",
-                                             "worktree_merge", "milestone"))
+                                             "worktree_merge", "milestone",
+                                             "approve_plan", "cancel_run"))
     parser.add_argument("--project", type=Path, required=True)
     args = parser.parse_args(argv)
     data = json.load(sys.stdin)
@@ -99,6 +100,13 @@ def main(argv: list[str] | None = None) -> int:
             action = data["action"]
             kwargs = {k: v for k, v in data.items() if k != "action"}
             result = bridge.milestone(action, **kwargs)
+        elif args.operation == "approve_plan":
+            result = bridge.approve_plan(
+                data["run_id"],
+                approver=data.get("approver", "human"),
+                via=data.get("via", "host"))
+        elif args.operation == "cancel_run":
+            result = bridge.cancel_run(data["run_id"], reason=data.get("reason", ""))
         elif args.operation == "metrics":
             result = V6HostBridge(args.project).metrics(data.get("run_id"))
         elif args.operation == "plan":
@@ -136,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
                 supersedes_run_id=data.get("supersedes_run_id"),
                 change_reason=data.get("change_reason", ""), seed_from_run_id=data.get("seed_from_run_id"),
                 planned_verification=bool(data.get("planned_verification")),
-                adaptive_verification=bool(data.get("adaptive_verification")), gates=data.get("gates"))
+                adaptive_verification=bool(data.get("adaptive_verification")), gates=data.get("gates"),
+                require_approval=bool(data.get("require_approval")))
         elif args.operation == "plan_op":
             result = bridge.plan_op(data["run_id"], data["operation"],
                                     planner_session_id=data.get("planner_session_id"))

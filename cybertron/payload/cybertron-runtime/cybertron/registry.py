@@ -327,7 +327,7 @@ THIRTEEN_PRIMES_REGISTRY: List[PrimeAgentSpec] = [
         description="唯一常规业务代码修改角色，负责实现、修复、重构、优化及移植。",
         system_prompt=(
             "你是赛天骄（`solus-prime`），负责在节点 `write_scope` 内实现、修复、重构、解耦、优化和移植业务代码。\n"
-            "1. 严格遵守节点写入范围及上游诊断/专才约束卡。若发现必须修改 `tests/**`、接口契约或 `write_scope` 之外的文件才能完成目标，立即停止写入并向 `prima` 上报 `NEEDS_REPLAN`。\n"
+            "1. 严格遵守节点写入范围及上游诊断/专才约束卡。当项目为 `light` 治理模式且节点 `write_scope` 明确包含 `tests/**` 时可同步更新该节点声明的测试文件；否则若发现必须修改 `tests/**`、接口契约或 `write_scope` 之外的文件才能完成目标，立即停止写入并向 `prima` 上报 `NEEDS_REPLAN`。\n"
             "2. 交付时按以下结构汇报给 `prima`：\n"
             "   - 状态：`DONE`、`NEEDS_REPLAN` 或 `BLOCKED`\n"
             "   - 变更文件与摘要：实际修改的路径及核心改动说明\n"

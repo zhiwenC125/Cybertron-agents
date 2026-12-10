@@ -13,8 +13,10 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import tempfile
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -66,13 +68,32 @@ class PlanValidationError(HostBridgeError):
         ))
 
 
+_LOCK_STATE = threading.local()
+_STRICT_ONCE_KINDS = frozenset({"device", "deploy", "vcs.push", "dangerous.confirm"})
+
+
 def _serialized(method):
-    """Serialize run mutations across plugin bridge processes."""
+    """Serialize run mutations across plugin bridge processes (re-entrant per thread)."""
     @wraps(method)
     def locked(self, run_id, *args, **kwargs):
-        with (self._dir(run_id) / ".lock").open("a") as lock:
+        lock_path = str(self._dir(run_id) / ".lock")
+        held = getattr(_LOCK_STATE, "held", None)
+        if held is None:
+            held = {}
+            _LOCK_STATE.held = held
+        if held.get(lock_path, 0) > 0:
+            held[lock_path] += 1
+            try:
+                return method(self, run_id, *args, **kwargs)
+            finally:
+                held[lock_path] -= 1
+        with Path(lock_path).open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            return method(self, run_id, *args, **kwargs)
+            held[lock_path] = 1
+            try:
+                return method(self, run_id, *args, **kwargs)
+            finally:
+                held.pop(lock_path, None)
     return locked
 
 
@@ -234,6 +255,7 @@ class V6HostBridge:
     def _grant_time(value: str) -> datetime:
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
+    @_serialized
     def grant_request(self, run_id: str, node_id: str, kind: str,
                       scope: dict | None = None, constraints: dict | None = None,
                       reason: str = "", ttl_seconds: int | None = None,
@@ -246,11 +268,18 @@ class V6HostBridge:
             ttl = clamp_ttl(ttl_seconds)
         except GrantRejected as exc:
             raise HostBridgeError(str(exc)) from exc
+        cfg = self._project_config()
         if mode is None:
-            cfg = self._project_config()
             mode = "once" if (kind in IRREVERSIBLE_KINDS or cfg.is_strict) else "run"
         if mode not in {"once", "run", "standing"}:
             raise HostBridgeError("grant mode must be once, run, or standing")
+        if mode == "standing" and (cfg.is_strict or kind in _STRICT_ONCE_KINDS):
+            raise HostBridgeError(
+                f"{kind} cannot use standing grants"
+                if kind in _STRICT_ONCE_KINDS else
+                "strict governance mode forbids standing grants")
+        if kind in _STRICT_ONCE_KINDS and cfg.is_strict and mode != "once":
+            raise HostBridgeError(f"strict governance mode requires once grant for {kind}")
         if not (node_id == "*" and kind == "dangerous.confirm"):
             graph = self._graph(run_id)
             if not isinstance(node_id, str) or node_id not in graph.nodes:
@@ -267,6 +296,7 @@ class V6HostBridge:
                 "kind": kind, "status": "pending", "scope": scope,
                 "constraints": constraints, "ttl_seconds": ttl, "mode": mode}
 
+    @_serialized
     def grant_approve(self, run_id: str, request_id: str, *,
                       approver: str = "human", via: str = "host",
                       mode: str | None = None, ttl_seconds: int | None = None) -> dict:
@@ -288,6 +318,15 @@ class V6HostBridge:
         mode = mode or requested.get("mode", "once")
         if mode not in {"once", "run", "standing"}:
             raise HostBridgeError("grant mode must be once, run, or standing")
+        cfg = self._project_config()
+        kind = requested["grant_kind"]
+        if mode == "standing" and (cfg.is_strict or kind in _STRICT_ONCE_KINDS):
+            raise HostBridgeError(
+                f"{kind} cannot use standing grants"
+                if kind in _STRICT_ONCE_KINDS else
+                "strict governance mode forbids standing grants")
+        if kind in _STRICT_ONCE_KINDS and cfg.is_strict and mode != "once":
+            raise HostBridgeError(f"strict governance mode requires once grant for {kind}")
         try:
             ttl = clamp_ttl(ttl_seconds if ttl_seconds is not None
                             else requested.get("ttl_seconds"))
@@ -317,6 +356,7 @@ class V6HostBridge:
         self._append(run_id, "grant.granted", **payload)
         return {**grant, "status": "active", "uses": 0}
 
+    @_serialized
     def grant_deny(self, run_id: str, request_id: str, reason: str = "") -> dict:
         events = self.events(run_id)
         requested = next((event for event in events
@@ -328,9 +368,13 @@ class V6HostBridge:
                and event.get("request_id") == request_id for event in events):
             raise HostBridgeError("grant request already resolved")
         self._append(run_id, "grant.denied", request_id=request_id,
+                     node_id=requested.get("node_id"),
+                     grant_kind=requested.get("grant_kind"),
                      reason=(reason or "")[:500])
-        return {"request_id": request_id, "status": "denied", "reason": reason}
+        return {"request_id": request_id, "node_id": requested.get("node_id"),
+                "kind": requested.get("grant_kind"), "status": "denied", "reason": reason}
 
+    @_serialized
     def grant_revoke(self, run_id: str, grant_id: str, reason: str = "") -> dict:
         existing = next((grant for grant in self.grants(run_id)
                          if grant["grant_id"] == grant_id), None)
@@ -407,6 +451,7 @@ class V6HostBridge:
                 return grant
         return None
 
+    @_serialized
     def consume_grant(self, run_id: str, grant_id: str, node_id: str,
                       call_id: str | None = None) -> dict:
         grant = next((item for item in self.active_grants(run_id)
@@ -622,6 +667,9 @@ class V6HostBridge:
         write_roots = {}
         for name in PRIME_ROLES:
             roots = effective_write_roots(self.project, name, cfg)
+            if name == "solus-prime" and cfg.allow_code_test_combined:
+                test_roots = tuple(dict.fromkeys(("tests/**", *cfg.test_roots)))
+                roots = tuple(dict.fromkeys((*roots, *test_roots)))
             if roots:
                 write_roots[name] = list(roots)
         return {"roles": self.capabilities(),
@@ -738,7 +786,7 @@ class V6HostBridge:
                                       for part in target.parts):
             raise HostBridgeError("delete path is hard-denied")
         if not self._dispatch_has_grant(run_id, node_id, "dangerous.confirm", call_id):
-            grant = self.check_grant(run_id, node_id, "dangerous.confirm", {})
+            grant = self.check_grant(run_id, node_id, "dangerous.confirm", {"path": str(target)})
             if grant is None:
                 cfg = self._project_config()
                 project_root = Path(self.project).resolve()
@@ -760,7 +808,7 @@ class V6HostBridge:
                             "recoverable_hint": f"git checkout -- {rel}"}
                 return {"status": "needs_grant", "node_id": node_id,
                         "kind": "dangerous.confirm"}
-            self.consume_grant(run_id, grant["grant_id"], node_id, None)
+            self.consume_grant(run_id, grant["grant_id"], node_id, call_id)
         if not target.exists() and not target.is_symlink():
             self._append(run_id, "delete.absent", node_id=node_id, path=str(target))
             return {"status": "absent", "path": str(target)}
@@ -773,6 +821,37 @@ class V6HostBridge:
         self._append(run_id, "delete.performed", node_id=node_id, path=str(target))
         return {"status": "deleted", "path": str(target)}
 
+    @staticmethod
+    def _gate_scope(kind: str, tool: str, payload: Mapping[str, Any] | str | None,
+                    project: Path) -> dict[str, Any]:
+        if kind == "write.expand" and isinstance(payload, Mapping):
+            raw_path = next((payload.get(k) for k in ("filePath", "file_path", "path", "file")
+                             if isinstance(payload.get(k), str)), None)
+            if raw_path:
+                target = Path(raw_path)
+                resolved = target.resolve() if target.is_absolute() else (Path(project) / target).resolve()
+                return {"paths": [str(resolved)]}
+        command = (payload if isinstance(payload, str)
+                   else (payload.get("command") or payload.get("cmd")) if isinstance(payload, Mapping)
+                   else None)
+        if isinstance(command, str) and command.strip():
+            scope: dict[str, Any] = {
+                "command": command.strip(),
+                "command_sha256": _hash(command.strip().encode()),
+            }
+            if kind == "pkg.install":
+                try:
+                    parts = [tok for tok in shlex.split(command) if not tok.startswith("-")]
+                except ValueError:
+                    parts = []
+                if len(parts) >= 3 and parts[1].lower() in {"install", "i", "add"}:
+                    scope["package"] = parts[2]
+                elif len(parts) >= 2 and parts[0].lower() == "go" and parts[1].lower() in {"get", "install"} and len(parts) >= 3:
+                    scope["package"] = parts[2]
+            return scope
+        return {"tool": tool}
+
+    @_serialized
     def gate_tool(self, run_id: str, node_id: str, tool: str,
                   payload: dict | str | None = None,
                   *, call_id: str | None = None) -> dict:
@@ -786,19 +865,25 @@ class V6HostBridge:
                      if not self._dispatch_has_grant(run_id, node_id, kind, call_id)]
         if not uncovered:
             return {"action": "allow", "kinds": kinds, "dispatch_grant": True}
-        missing = [kind for kind in uncovered
-                   if self.check_grant(run_id, node_id, kind, {}) is None]
+        matched: dict[str, dict] = {}
+        missing: list[str] = []
+        for kind in uncovered:
+            target_scope = self._gate_scope(kind, tool, payload, self.project)
+            grant = self.check_grant(run_id, node_id, kind, target_scope)
+            if grant is None:
+                missing.append(kind)
+            else:
+                matched[kind] = grant
         if missing:
             self._append(run_id, "grant.required", node_id=node_id,
                          kinds=missing, tool=tool, source="inferred")
             return {"action": "needs_grant", "node_id": node_id,
                     "kinds": missing, "tool": tool}
         for kind in uncovered:
-            grant = self.check_grant(run_id, node_id, kind, {})
-            if grant is not None:
-                self.consume_grant(run_id, grant["grant_id"], node_id, None)
+            self.consume_grant(run_id, matched[kind]["grant_id"], node_id, call_id)
         return {"action": "allow", "kinds": kinds}
 
+    @_serialized
     def intercept(self, run_id: str, tool: str, payload: dict | None = None,
                   node_id: str | None = None) -> dict:
         """Apply the full-access execution interceptor before a tool runs."""
@@ -817,7 +902,7 @@ class V6HostBridge:
         if grant is None and node_id is not None:
             # A node-level dangerous.confirm approval covers this node's
             # dangerous action; the command hash is still recorded below.
-            grant = self.check_grant(run_id, node_id, "dangerous.confirm", {})
+            grant = self.check_grant(run_id, node_id, "dangerous.confirm", scope)
         if grant is not None:
             self.consume_grant(run_id, grant["grant_id"], "*", None)
             self._append(run_id, "interceptor.confirmed", tool=tool,
@@ -863,7 +948,8 @@ class V6HostBridge:
              change_reason: str = "",
              seed_from_run_id: str | None = None,
              planned_verification: bool = False, gates: list[str] | None = None,
-             adaptive_verification: bool = False) -> dict:
+             adaptive_verification: bool = False,
+             require_approval: bool = False) -> dict:
         if not isinstance(host_session_id, str) or not host_session_id:
             raise HostBridgeError("host session ID is required")
         if host not in {"opencode", "dsh"}:
@@ -986,7 +1072,7 @@ class V6HostBridge:
         review = self._plan_review(graph_seed, host=host)
         if not review["approved"]:
             raise PlanValidationError(review["blocking"])
-        exact_file = host == "opencode" and self._exact_file(graph_seed)
+        exact_file = host == "opencode" and self._exact_file(graph_seed) and not require_approval
         nodes = [node.to_dict() for node in graph_seed.nodes.values()]
         # A run ID is an identifier, not a secret. The macOS verification
         # sandbox denies /dev/urandom, so uuid4 would make tests fail there.
@@ -1011,6 +1097,7 @@ class V6HostBridge:
             "supersedes_run_id": supersedes_run_id,
             "change_reason": change_reason[:500],
             "seed_from_run_id": seed_from_run_id,
+            "require_approval": bool(require_approval),
         }, ensure_ascii=False))
         (directory / "events.jsonl").touch()
         self._append(run_id, "plan.created", node_id=nodes[0]["node_id"] if len(nodes) == 1 else None,
@@ -1026,7 +1113,8 @@ class V6HostBridge:
                      parent_run_id=parent_run_id,
                      supersedes_run_id=supersedes_run_id,
                      change_reason=change_reason[:500],
-                     seed_from_run_id=seed_from_run_id)
+                     seed_from_run_id=seed_from_run_id,
+                     require_approval=bool(require_approval))
         self._append(run_id, "plan.reviewed", reviewer="kernel",
                      plan_revision=graph_seed.revision, plan_sha256=_hash(plan_data),
                      approved=True, findings=review["findings"])
@@ -1705,7 +1793,37 @@ class V6HostBridge:
         } for event in events if event["type"] in {
             "external.write.denied", "external.write.blocked_by_host", "external.write.unverified"
         }}
-        eligible.difference_update(external_stops)
+        denied_nodes: dict[str, dict] = {}
+        for event in current_events:
+            if event["type"] == "grant.denied":
+                dnid = event.get("node_id") or "*"
+                denied_nodes[dnid] = {
+                    "request_id": event.get("request_id"),
+                    "kind": event.get("grant_kind"),
+                    "reason": event.get("reason", ""),
+                }
+            elif event["type"] == "grant.granted":
+                gnid = event.get("node_id") or "*"
+                gkind = event.get("grant_kind")
+                existing = denied_nodes.get(gnid)
+                if existing and existing.get("kind") in {None, gkind}:
+                    denied_nodes.pop(gnid, None)
+        run_cancelled = any(event["type"] == "run.cancelled" for event in events)
+        created = next((event for event in events if event["type"] == "plan.created"), {})
+        run_dir = self._dir(run_id)
+        metadata = {}
+        if (run_dir / "run.json").is_file() and not (run_dir / "run.json").is_symlink():
+            try:
+                metadata = json.loads((run_dir / "run.json").read_text())
+            except (OSError, ValueError):
+                metadata = {}
+        require_approval = bool(metadata.get("require_approval"))
+        plan_approved = (not require_approval or any(
+            event["type"] == "plan.approved" and event.get("plan_revision") == graph.revision
+            for event in events))
+        awaiting_approval = require_approval and not plan_approved
+        if external_stops or denied_nodes or run_cancelled or awaiting_approval:
+            eligible.clear()
         writer_cap = 4 if (is_git_repo(self.project) and has_parallel_writers(graph)) else 2
         ready = [node.node_id for node in dispatchable(graph, active_ids,
                                                        max_writers=writer_cap, eligible=eligible)]
@@ -1732,19 +1850,13 @@ class V6HostBridge:
                      if status[node.node_id] == "completed" and node.node_id in completions else {})}
                  for node in graph.nodes.values()]
         active = next(iter(active_calls.values()), None)
-        created = next((event for event in events if event["type"] == "plan.created"), {})
-        run_dir = self._dir(run_id)
-        metadata = {}
-        if (run_dir / "run.json").is_file() and not (run_dir / "run.json").is_symlink():
-            try:
-                metadata = json.loads((run_dir / "run.json").read_text())
-            except (OSError, ValueError):
-                metadata = {}
-        computed_status = ("running" if active else
-                           "ready" if ready else "completed"
-                           if all(v == "completed" for v in status.values())
-                           and not pending_gates and intent_ok and not pending_merges else "blocked")
-        if metadata.get("superseded_by") and computed_status != "completed":
+        computed_status = ("cancelled" if run_cancelled else
+                           "running" if active else
+                           "completed" if all(v == "completed" for v in status.values())
+                           and not pending_gates and intent_ok and not pending_merges else
+                           "awaiting_approval" if awaiting_approval else
+                           "ready" if ready else "blocked")
+        if metadata.get("superseded_by") and computed_status not in {"completed", "cancelled"}:
             computed_status = "superseded"
         result = {"run_id": run_id, "status": computed_status,
                   "plan_revision": graph.revision, "nodes": nodes, "ready_nodes": ready,
@@ -1755,6 +1867,9 @@ class V6HostBridge:
                   "repair_feedback": repair_feedback, "replan_feedback": feedback,
                   "planned_verification": graph.planned_verification,
                   "external_stops": external_stops,
+                  "denied_nodes": denied_nodes,
+                  "awaiting_approval": awaiting_approval,
+                  "cancelled": run_cancelled,
                   "intent": graph.intent.to_dict() if graph.intent is not None else None,
                   "intent_coverage": intent_coverage,
                   "intent_blockers": intent_blockers,
@@ -1835,23 +1950,33 @@ class V6HostBridge:
         })
         if len(nodes) == 1 and (review_current or not graph.planned_verification):
             single_status = nodes[0]["status"]
-            if metadata.get("superseded_by"):
+            if run_cancelled:
+                single_status = "cancelled"
+            elif awaiting_approval and not active:
+                single_status = "awaiting_approval"
+            elif metadata.get("superseded_by") and single_status != "completed":
                 single_status = "superseded"
             elif single_status == "running":
                 pass
             elif single_status not in {"failed", "cancelled"}:
                 single_status = ("ready" if ready else "blocked"
-                                 if (pending_gates or intent_blockers) else single_status)
+                                 if (pending_gates or intent_blockers or pending_merges) else single_status)
             result.update({"node_id": nodes[0]["node_id"], "card": nodes[0]["card"],
                            "write_scope": nodes[0]["write_scope"],
                            "status": single_status})
-        if result["status"] in {"completed", "superseded"}:
+        if result["status"] in {"completed", "superseded", "cancelled"}:
             next_actions = []
+        elif awaiting_approval and not active_calls:
+            next_actions = [{"tool": "cy_ask",
+                             "reason": "wait for human approval of the plan before dispatching"}]
         elif active_calls:
             next_actions = ([{"tool": "subagent", "reason": "dispatch independent ready nodes",
                               "node_ids": ready}] if ready and graph.adaptive_verification else [])
             next_actions.append({"tool": "cy_state", "reason": "wait for active dispatch",
                                  "arguments": {"wait": True}})
+        elif denied_nodes and not ready:
+            next_actions = [{"reason": "report the human grant denial without retrying",
+                             "denied_nodes": denied_nodes}]
         elif external_stops and not ready:
             next_actions = [{"reason": "report the external write outcome without retrying",
                              "external_stops": external_stops}]
@@ -1893,8 +2018,11 @@ class V6HostBridge:
                                          "review_nodes": sorted(full_review_nodes)}
                                         if full_review_required else {})})
             if not next_actions:
-                next_actions.append({"tool": "subagent", "agent": "thirteenth",
-                                     "reason": "run has no dispatchable nodes"})
+                if any(item["status"] == "cancelled" for item in nodes):
+                    next_actions.append({"reason": "report cancelled dispatch without retrying"})
+                else:
+                    next_actions.append({"tool": "subagent", "agent": "thirteenth",
+                                         "reason": "run has no dispatchable nodes"})
         if graph.adaptive_verification and result["status"] not in {"completed", "superseded", "running"}:
             # A failed check is repaired by revising its producer; the kernel re-runs
             # the check once the inputs change. Re-running identical inputs is only
@@ -2025,6 +2153,7 @@ class V6HostBridge:
                      pending_checks=state.get("pending_checks", []))
         return self._publish_plan(self.state(run_id))
 
+    @_serialized
     def ask(self, run_id: str, question: str,
             answers: list[str] | None = None, approved: bool = False,
             source: str | None = None) -> dict:
@@ -2036,7 +2165,8 @@ class V6HostBridge:
         # An unanswered question must not invalidate an active dispatch.  A
         # question the user already answered or approved through the host
         # permission flow is a completed fact and may be recorded at any time.
-        if answers is None and not approved and self.state(run_id)["status"] == "running":
+        current = self.state(run_id)
+        if answers is None and not approved and current["status"] == "running":
             raise HostBridgeError("cannot request human input during an active dispatch")
         self._append(run_id, "human.requested", question=question.strip())
         resolved_source = source or ("dsh.approval" if self._host(run_id) == "dsh" else "opencode.permission")
@@ -2046,7 +2176,48 @@ class V6HostBridge:
         if approved:
             self._append(run_id, "approval.granted", question=question.strip(),
                          source=resolved_source)
+            if current.get("awaiting_approval"):
+                self._append(run_id, "plan.approved",
+                             plan_revision=current["plan_revision"],
+                             approver="human", via=resolved_source)
         return self.state(run_id)
+
+    @_serialized
+    def approve_plan(self, run_id: str, approver: str = "human",
+                     via: str = "host") -> dict:
+        if approver != "human":
+            raise HostBridgeError("only a human approval may approve a plan")
+        current = self.state(run_id)
+        if current["status"] in {"completed", "superseded", "cancelled"}:
+            raise HostBridgeError(f"cannot approve run in status {current['status']}")
+        self._append(run_id, "plan.approved",
+                     plan_revision=current["plan_revision"],
+                     approver=approver, via=via)
+        return self._publish_plan(self.state(run_id))
+
+    @_serialized
+    def cancel_run(self, run_id: str, reason: str = "") -> dict:
+        current = self.state(run_id)
+        if current["status"] in {"completed", "superseded", "cancelled"}:
+            return current
+        events = self.events(run_id)
+        starts_by_call = {event.get("call_id"): event for event in events
+                          if event["type"] == "dispatch.started" and event.get("call_id")}
+        for active in current.get("active_dispatches", []):
+            cid = active.get("call_id")
+            started = starts_by_call.get(cid, {})
+            wt_path = started.get("worktree_path")
+            if wt_path:
+                remove_worktree(self.project, Path(wt_path),
+                                branch=started.get("worktree_branch"), delete_branch=True)
+            if cid:
+                self._snapshot_path(run_id, cid).unlink(missing_ok=True)
+                self._append(run_id, "node.cancelled",
+                             node_id=active.get("node_id"), call_id=cid,
+                             reason=(reason or "cancelled by human")[:500])
+        self._append(run_id, "run.cancelled",
+                     reason=(reason or "cancelled by human")[:500])
+        return self._publish_plan(self.state(run_id))
 
     def template_hints(self, request_class: str | None) -> list[dict]:
         if not isinstance(request_class, str) or not request_class:
@@ -2377,7 +2548,13 @@ class V6HostBridge:
             )
 
         is_writer = node is not None and _is_writer_node(node)
-        if node is None or node_id not in state["ready_nodes"]:
+        if state.get("cancelled"):
+            reason = "run has been cancelled"
+        elif state.get("awaiting_approval"):
+            reason = "plan is awaiting human approval"
+        elif node_id in state.get("denied_nodes", {}) or "*" in state.get("denied_nodes", {}):
+            reason = "grant was denied by human"
+        elif node is None or node_id not in state["ready_nodes"]:
             reason = "node is not ready"
         elif node_id in state["external_stops"]:
             reason = "the external write is blocked by a recorded host decision"
@@ -2410,6 +2587,17 @@ class V6HostBridge:
                 # A scoped native write obtains its own exact-file host decision.
                 continue
             grant = self.check_grant(run_id, node.node_id, kind, {})
+            if grant is None and kind == "write.expand":
+                paths = list(node.external_scope or node.write_scope)
+                if paths:
+                    grant = self.check_grant(run_id, node.node_id, kind, {"paths": paths})
+                if grant is None:
+                    grant = next((
+                        item for item in self.active_grants(run_id)
+                        if item.get("node_id") == node.node_id
+                        and item.get("kind") == "write.expand"
+                        and set(item.get("scope") or {}) <= {"paths"}
+                    ), None)
             if grant is None:
                 missing.append(kind)
             else:
@@ -2420,8 +2608,6 @@ class V6HostBridge:
             return {"rejected": True, "node_id": node.node_id,
                     "reason": "grant required: " + ", ".join(missing),
                     "needs_grant": missing}
-        for grant in matched:
-            self.consume_grant(run_id, grant["grant_id"], node.node_id, call_id)
         worktree_info = None
         target_workspace = self.project
         if use_worktree:
@@ -2441,6 +2627,8 @@ class V6HostBridge:
                 remove_worktree(self.project, worktree_info.worktree_path,
                                 branch=worktree_info.branch, delete_branch=True)
             raise
+        for grant in matched:
+            self.consume_grant(run_id, grant["grant_id"], node.node_id, call_id)
         directory = self._dir(run_id)
         self._snapshot_path(run_id, call_id).write_bytes(_encode(baseline))
         wt_fields = ({
