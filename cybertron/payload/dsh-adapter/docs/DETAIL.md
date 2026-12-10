@@ -33,9 +33,9 @@ and per-step `when` admission compiled from `cybertron/registry.py` via
   `cy_verify`, `cy_review_reject`, `cy_delete`). Background completions settle
   on `subagent/end` into the Python ledger.
 
-## Tools Provided (17 `cy_*` Tools, Compiled JSON Schemas)
+## Tools Provided (18 `cy_*` Tools, Compiled JSON Schemas)
 
-All 17 tools compile their parameter definitions into strict JSON Schema
+All 18 tools compile their parameter definitions into strict JSON Schema
 (`type: "object"`, explicit `properties`, `required`, array `items`, and boolean
 `additionalProperties`) so LLM function-calling validators accept every field
 (including parameters named `title` such as on `cy_milestone`).
@@ -47,11 +47,12 @@ All 17 tools compile their parameter definitions into strict JSON Schema
 | `cy_runs` | `prima` | List persisted Cybertron runs in this project. |
 | `cy_resume` | `prima` | Adopt an existing persisted Cybertron run in the current session. |
 | `cy_new_run` | `prima` | Mark the current non-terminal run to be superseded on the next `cy_plan`. |
+| `cy_cancel` | `prima` | Cancel an active, awaiting_approval, or unfinished run so no further nodes can execute. |
 | `cy_capabilities` | `prima`, `thirteenth` | Inspect capability-to-role mappings, verification targets, and `.cybertron/project.json` roots. |
 | `cy_ask` | `prima` | Trigger DSH's native approval card (`ctx.approval.request`) and approve/deny any pending grant request. |
 | `cy_escalate` | `prima` | Request a capability grant (`pkg.install`, `vcs.write`, `vcs.push`, `device`, `deploy`, `dangerous.confirm`, etc.). |
 | `cy_check` | `quintus-prime`, `micronus-prime`, `nexus-prime`, `alchemist` | Run built-in (`lint`, `build`, `test`, `sim`) or custom `.cybertron/project.json` check targets in isolation. |
-| `cy_shell` | `solus-prime`, `alchemist`, `micronus-prime`, `nexus-prime`, `quintus-prime` | Execute role-allow-listed software commands inside an isolated copy for a bound `workspace-write` node. |
+| `cy_shell` | `solus-prime`, `alchemist`, `micronus-prime`, `nexus-prime` | Execute role-allow-listed software commands inside an isolated copy for a bound `workspace-write` node. |
 | `cy_verify` | `megatronus` | Record independent acceptance findings against bound evidence. |
 | `cy_review_reject` | `liege-maximo` | Record a blocking L2 review rejection against a direct producer node. |
 | `cy_delete` | `solus-prime`, `nexus-prime` | Delete one declared `write_scope` path guarded by a `dangerous.confirm` human grant. |

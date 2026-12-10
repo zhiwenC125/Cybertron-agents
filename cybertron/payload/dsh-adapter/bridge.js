@@ -6,7 +6,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,12 +18,26 @@ const ADAPTER_DIR = path.dirname(fileURLToPath(import.meta.url))
 const READ_TOOLS = new Set(['read', 'glob', 'grep', 'view_file', 'list_dir'])
 const WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch', 'patch', 'delete_file'])
 const SHELL_TOOLS = new Set(['bash', 'pwsh', 'shell', 'exec', 'run_command'])
-const SYSTEM_BIN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']
+const SYSTEM_BIN_DIRS = ['/opt/homebrew/bin', '/opt/homebrew/opt/llvm/bin', '/usr/local/bin', '/usr/bin', '/bin']
 
 export function binaryAvailable(binary) {
   if (typeof binary !== 'string' || !binary) return false
-  if (binary.includes('/')) return existsSync(binary)
-  return SYSTEM_BIN_DIRS.some(dir => existsSync(path.join(dir, binary)))
+  if (binary.includes('/') || binary.includes(path.sep)) {
+    try {
+      accessSync(binary, fsConstants.X_OK)
+      return true
+    } catch {
+      return false
+    }
+  }
+  return SYSTEM_BIN_DIRS.some(dir => {
+    try {
+      accessSync(path.join(dir, binary), fsConstants.X_OK)
+      return true
+    } catch {
+      return false
+    }
+  })
 }
 
 export function availableFencedCommands(commands = []) {
@@ -116,9 +130,22 @@ export function createCircuitBreaker({ maxIdentical = 2, maxConsecutive = 4 } = 
     let target = ''
     if (typeof input === 'string') target = input.slice(0, 200)
     else if (input && typeof input === 'object') {
-      target = String(
-        input.path ?? input.filePath ?? input.file ?? input.command ?? input.cmd ?? input.target ?? input.pattern ?? input.target_file ?? input.script ?? '',
-      ).slice(0, 200)
+      if (Array.isArray(input.commands)) {
+        target = JSON.stringify(input.commands).slice(0, 200)
+      } else if (Array.isArray(input.nodes)) {
+        target = `nodes:${input.nodes.map(n => n?.node_id || '').join(',')}:${input.objective || ''}`.slice(0, 200)
+      } else if (input.node_id && input.kind) {
+        target = `${input.node_id}:${input.kind}:${input.reason || ''}`.slice(0, 200)
+      } else if (input.agentID || input.agent || input.agentId || input.description) {
+        target = `${input.agentID ?? input.agent ?? input.agentId ?? ''}:${input.description ?? ''}`.slice(0, 200)
+      } else {
+        target = String(
+          input.path ?? input.filePath ?? input.file ?? input.command ?? input.cmd ?? input.target ?? input.pattern ?? input.target_file ?? input.script ?? '',
+        ).slice(0, 200)
+        if (!target) {
+          try { target = JSON.stringify(input).slice(0, 200) } catch { target = '' }
+        }
+      }
     }
     return `${tool}:${target}`
   }
@@ -324,8 +351,8 @@ export function buildRolePersona(roleId, binding = {}, project = '') {
     }
     const governanceMode = project ? readGovernanceMode(project) : 'light'
     const modeGuidance = governanceMode === 'light'
-      ? `节点字段速查（当前 governance_mode=light）：每个节点核心必填 \`node_id\`、\`capability\`、\`role\`、\`objective\`。省略 \`kind\`（默认 \`"task"\`）、\`write_scope\`（默认 \`[]\`）、\`verifiers\`（默认 \`["scope_guard"]\`）与 \`acceptance\` 时将由内核自动补齐。常规软件修复或小功能请只规划 \`task\` 节点（把源码与对应 \`tests/**\` 合并在单个 \`solus-prime\` 节点中即可，内核会自动运行轻量内联验证），禁止附加额外的 \`verify\` 或验收节点；仅当涉及固件/硬件风险或用户明确要求独立验收时，才额外规划验收节点（\`kind: "verify", capability: "accept", role: "megatronus"\`，须设 \`write_scope: []\`、不填 \`check_target\`/\`requires\`，并覆盖非自身 \`receipt\` 项）。多模块独立任务请勿添加人为 \`depends_on\` 串行依赖：给互不重叠 \`write_scope\` 的同一角色（如 \`solus-prime\`）规划多个并行节点（多实例并行），各自自动分配独立 \`git worktree\` 隔离并发执行。声明 \`satisfies\` 时须同时提供 \`intent: {"goal": "...", "done": [{"id": "<小写id>", "criterion": "...", "evidence": "artifact|test|review|receipt"}]}\`。禁止在普通代码或测试实现节点传入 \`expected_content\`（仅用户字面指定唯一全文的单文件交付才可传入）。`
-      : `节点字段速查（当前 governance_mode=${governanceMode}）：每个节点核心必填 \`node_id\`、\`capability\`、\`role\`、\`objective\`。\`standard\`/\`strict\` 模式须显式填写 \`kind\`（\`task\`/\`review\`/\`verify\`）、\`write_scope\`（数组，只读/审查/验证填 \`[]\`）、\`acceptance\`（非空字符串数组）及 \`verifiers\`（含 \`"scope_guard"\`）。同一角色（如 \`solus-prime\`）可按不同 \`node_id\` 规划多个互不重叠 \`write_scope\` 的并行节点（多实例并行），各自自动分配独立 \`git worktree\` 隔离执行。声明 \`satisfies\` 时须同时提供 \`intent: {"goal": "...", "done": [{"id": "<小写id>", "criterion": "...", "evidence": "artifact|test|review|receipt"}]}\`。禁止在普通代码或测试实现节点传入 \`expected_content\`（仅用户字面指定唯一全文的单文件交付才可传入）。若规划验收节点（\`kind: "verify", capability: "accept", role: "megatronus"\`），须设 \`write_scope: []\`、不填 \`check_target\`/\`requires\`，并确保其 \`depends_on\` 上游已覆盖所有非自身 \`receipt\` 的 \`intent.done\` 项。`
+      ? `节点字段速查（当前 governance_mode=light）：每个节点核心必填 \`node_id\`、\`capability\`、\`role\`、\`objective\`；新建计划省略 \`kind\`（默认 \`"task"\`）、\`write_scope\`（默认 \`[]\`）、\`verifiers\`（默认 \`["scope_guard"]\`）与 \`acceptance\` 时将由内核自动补齐（注意 \`revise\` 重规划仍需显式传入要修改节点的完整字段）。常规软件修复或小功能请只规划 \`task\` 节点（把源码与对应 \`tests/**\` 合并在单个 \`solus-prime\` 节点中即可，内核会自动运行轻量内联验证），禁止附加额外的 \`verify\` 或验收节点；仅当涉及固件/硬件风险或用户明确要求独立验收时，才额外规划验收节点（\`kind: "verify", capability: "accept", role: "megatronus"\`，须设 \`write_scope: []\`、不填 \`check_target\`/\`requires\`，并覆盖非自身 \`receipt\` 项）。多模块独立任务请勿添加人为 \`depends_on\` 串行依赖：给互不重叠 \`write_scope\` 的同一角色（如 \`solus-prime\`）规划多个并行节点（多实例并行），各自自动分配独立 \`git worktree\` 隔离并发执行。声明 \`satisfies\` 时须同时提供 \`intent: {"goal": "...", "done": [{"id": "<小写id>", "criterion": "...", "evidence": "artifact|test|review|receipt"}]}\`。若需要向用户提问确认，请调用 DSH 的 \`ask_user\` 工具。禁止在普通代码或测试实现节点传入 \`expected_content\`（仅用户字面指定唯一全文的单文件交付才可传入）。`
+      : `节点字段速查（当前 governance_mode=${governanceMode}）：每个节点核心必填 \`node_id\`、\`capability\`、\`role\`、\`objective\`。\`standard\`/\`strict\` 模式须显式填写 \`kind\`（\`task\`/\`review\`/\`verify\`）、\`write_scope\`（数组，只读/审查/验证填 \`[]\`）、\`acceptance\`（非空字符串数组）及 \`verifiers\`（含 \`"scope_guard"\`）。同一角色（如 \`solus-prime\`）可按不同 \`node_id\` 规划多个互不重叠 \`write_scope\` 的并行节点（多实例并行），各自自动分配独立 \`git worktree\` 隔离执行。声明 \`satisfies\` 时须同时提供 \`intent: {"goal": "...", "done": [{"id": "<小写id>", "criterion": "...", "evidence": "artifact|test|review|receipt"}]}\`。若需要向用户提问确认，请调用 DSH 的 \`ask_user\` 工具。禁止在普通代码或测试实现节点传入 \`expected_content\`（仅用户字面指定唯一全文的单文件交付才可传入）。若规划验收节点（\`kind: "verify", capability: "accept", role: "megatronus"\`），须设 \`write_scope: []\`、不填 \`check_target\`/\`requires\`，并确保其 \`depends_on\` 上游已覆盖所有非自身 \`receipt\` 的 \`intent.done\` 项。`
     parts.push('', modeGuidance)
     if (project && !binding?.run_id) {
       try {
@@ -449,7 +476,7 @@ export function pythonPathRoots(project) {
 
 export function callBridge(operation, project, payload, signal, config = {}) {
   const python = config.python || process.env.CYBERTRON_PYTHON || 'python3'
-  const timeoutMs = Number(config.timeoutMs) > 0 ? Number(config.timeoutMs) : 120000
+  const timeoutMs = Number(config.timeoutMs) > 0 ? Number(config.timeoutMs) : 300000
   return new Promise((resolve, reject) => {
     const child = spawn(python, ['-m', 'cybertron.host_v6_cli', operation, '--project', project], {
       cwd: project,
@@ -462,15 +489,18 @@ export function callBridge(operation, project, payload, signal, config = {}) {
     let stdout = ''
     let stderr = ''
     let settled = false
+    let killTimer
     const finish = (error, value) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      clearTimeout(killTimer)
       if (error) reject(error)
       else resolve(value)
     }
     const timer = setTimeout(() => {
-      child.kill('SIGKILL')
+      try { child.kill('SIGTERM') } catch { /* ignore */ }
+      killTimer = setTimeout(() => { try { child.kill('SIGKILL') } catch { /* ignore */ } }, 2000)
       finish(new Error(`Cybertron bridge timed out after ${timeoutMs}ms`))
     }, timeoutMs)
     child.on('error', error => finish(error))
@@ -537,8 +567,7 @@ function buildChildDenyList(roleId, entry, restrictableNames) {
   }
   const isTaskWithWriteScope = entry?.kind === 'node'
     && entry?.nodeKind === 'task'
-    && (entry?.access_mode === 'danger-full-access'
-      || (Array.isArray(entry?.write_scope) && entry.write_scope.length > 0)
+    && ((Array.isArray(entry?.write_scope) && entry.write_scope.length > 0)
       || (Array.isArray(entry?.external_scope) && entry.external_scope.length > 0))
   if (!roleSpec.canEdit || !isTaskWithWriteScope) {
     candidates.add('write')
@@ -640,9 +669,11 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
         }
       }
     }
+    const childLabel = agent?.descriptor?.label || agent?.label || null
+    const childName = agent?.name || agent?.descriptor?.name || null
     const depth = Number(agent?.session?.header?.delegationDepth ?? agent?.options?.subagentDepth ?? 0)
     if (depth >= 1) {
-      const claimed = claimPendingSpawn(parentId, execCwd)
+      const claimed = claimPendingSpawn(parentId, execCwd, childLabel, childName)
       if (claimed) {
         const binding = { ...claimed, child_session_id: id }
         childBindings.set(id, binding)
@@ -678,6 +709,7 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
   }
 
   function admitsCyTool(agent, toolName) {
+    if (!agent) return false
     const role = roleOfAgent(agent)
     if (role === null) return true
     const spec = rolesManifest.roles[role]
@@ -687,7 +719,8 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
       return Boolean(binding && binding.kind === 'node'
         && binding.access_mode === 'workspace-write'
         && !binding.check_target
-        && ['task', 'review'].includes(binding.nodeKind || binding.kind))
+        && ['task', 'review'].includes(binding.nodeKind || binding.kind)
+        && availableFencedCommands(spec.fencedShellCommands).length > 0)
     }
     return true
   }
@@ -696,20 +729,6 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
     if (!binding || binding.kind !== 'node' || binding.bound) return binding
     if (!binding.bindPromise) {
       binding.bindPromise = (async () => {
-        if (!binding.afterSent) {
-          await callBridge('after', binding.project, {
-            run_id: binding.run_id,
-            call_id: binding.call_id,
-            token: binding.token,
-            child_session_id: binding.child_session_id,
-            tool_status: 'completed',
-            duration_ms: Math.max(1, Date.now() - (binding.startedAt || Date.now())),
-            output_sha256: digestText('in-progress'),
-          }, signal, config)
-          binding.afterSent = true
-          const active = activeDispatches.get(binding.call_id)
-          if (active) active.afterSent = true
-        }
         const res = await callBridge('bind', binding.project, {
           run_id: binding.run_id,
           call_id: binding.call_id,
@@ -722,7 +741,10 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
         const active = activeDispatches.get(binding.call_id)
         if (active) active.bound = true
         return res
-      })()
+      })().catch(error => {
+        binding.bindPromise = null
+        throw error
+      })
     }
     await binding.bindPromise
     return binding
@@ -730,19 +752,27 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
 
   function guard(exec) {
     const toolName = execToolName(exec)
+    const args = execArgs(exec)
     const binding = resolveChildBinding(exec)
     const role = binding?.role || roleOfAgent(exec?.agent)
+    const childSessionId = binding?.child_session_id || hostIdOf(exec)
+    const recordChildGuardDenial = message => {
+      if (binding || (role !== null && role !== 'prima')) {
+        circuitBreaker.recordFailure(childSessionId, toolName, args)
+      }
+      return message
+    }
 
     if (READ_TOOLS.has(toolName)) {
       if (role === 'prima') {
         return 'Cybertron: prima cannot read project files directly; dispatch thirteenth, onyx-prime, or a specialist subagent'
       }
       if (role && rolesManifest.roles[role] && !rolesManifest.roles[role].canRead) {
-        return `Cybertron: role ${role} is not permitted to read project files`
+        return recordChildGuardDenial(`Cybertron: role ${role} is not permitted to read project files`)
       }
       for (const candidate of extractReadCandidates(exec)) {
         if (isSensitivePath(candidate)) {
-          return `Cybertron: cannot read sensitive path: ${candidate}`
+          return recordChildGuardDenial(`Cybertron: cannot read sensitive path: ${candidate}`)
         }
       }
       return undefined
@@ -753,26 +783,36 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
         return 'Cybertron: prima cannot write files directly; dispatch a governed subagent node'
       }
       if (role && rolesManifest.roles[role] && !rolesManifest.roles[role].canEdit) {
-        return `Cybertron: role ${role} has read-only file policy and cannot edit files`
+        return recordChildGuardDenial(`Cybertron: role ${role} has read-only file policy and cannot edit files`)
       }
-      const baseDir = binding?.worktree_path || binding?.project || exec?.cwd || process.cwd()
+      let baseDir = binding?.worktree_path || binding?.project || exec?.cwd || process.cwd()
       const targets = extractWriteTargets(exec)
       for (const rawTarget of targets) {
-        if (isProtectedTarget(rawTarget, baseDir)) {
-          return `Cybertron configuration and run state are protected: ${rawTarget}`
+        let resolvedBase = baseDir
+        if (binding?.worktree_path && binding?.project && typeof rawTarget === 'string' && !path.isAbsolute(rawTarget)) {
+          const relWt = normalizePosix(path.relative(binding.project, binding.worktree_path))
+          const normRaw = normalizePosix(rawTarget)
+          if (relWt && (normRaw === relWt || normRaw.startsWith(relWt + '/'))) {
+            resolvedBase = binding.project
+          }
         }
-        const canonical = canonicalizeTarget(baseDir, rawTarget)
-        if (!canonical) return 'Cybertron: invalid write target'
+        const canonical = canonicalizeTarget(resolvedBase, rawTarget)
+        if (!canonical) return recordChildGuardDenial('Cybertron: invalid write target')
+        const checkDir = binding?.worktree_path || baseDir
+        const canonicalCheckBase = existsSync(checkDir) ? realpathSync(checkDir) : checkDir
+        const rel = normalizePosix(path.relative(canonicalCheckBase, canonical))
+        if (!binding?.worktree_path && isProtectedTarget(rawTarget, baseDir)) {
+          return recordChildGuardDenial(`Cybertron configuration and run state are protected: ${rawTarget}`)
+        }
         if (existsSync(canonical) && lstatSync(canonical).nlink > 1 && lstatSync(canonical).isFile()) {
-          return 'Cybertron cannot edit a hard-linked file'
+          return recordChildGuardDenial('Cybertron cannot edit a hard-linked file')
         }
-        const rel = normalizePosix(path.relative(existsSync(baseDir) ? realpathSync(baseDir) : baseDir, canonical))
-        if (isProtectedTarget(rel, baseDir)) {
-          return `Cybertron configuration and run state are protected: ${rel}`
+        if (isProtectedTarget(rel, checkDir)) {
+          return recordChildGuardDenial(`Cybertron configuration and run state are protected: ${rel}`)
         }
         if (binding) {
           if (binding.access_mode === 'read-only') {
-            return 'This run is read-only'
+            return recordChildGuardDenial('This run is read-only')
           }
           const declaredExternal = !binding.worktree_path
             && Array.isArray(binding.external_scope)
@@ -780,16 +820,28 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
               const canonicalExt = canonicalizeTarget(baseDir, extPath)
               return canonicalExt !== null && canonicalExt === canonical
             })
-          if (outsideDirectory(baseDir, canonical)) {
-            if (declaredExternal) {
+          const declaredFullAccessOutside = !binding.worktree_path
+            && binding.access_mode === 'danger-full-access'
+            && Array.isArray(binding.write_scope)
+            && binding.write_scope.some(scopePath => {
+              if (scopePath === '**') return true
+              const canonicalScope = canonicalizeTarget(baseDir, scopePath.replace(/\/\*\*$/, ''))
+              if (!canonicalScope) return false
+              if (scopePath.endsWith('/**')) {
+                return canonical === canonicalScope || canonical.startsWith(canonicalScope + path.sep)
+              }
+              return canonical === canonicalScope
+            })
+          if (outsideDirectory(checkDir, canonical)) {
+            if (declaredExternal || declaredFullAccessOutside) {
               continue
             }
-            return binding.worktree_path
+            return recordChildGuardDenial(binding.worktree_path
               ? 'Cybertron: worktree child must write inside its isolated worktree'
-              : 'Cybertron: child write target escapes project workspace'
+              : 'Cybertron: child write target escapes project workspace')
           }
           if (binding.access_mode !== 'danger-full-access' && !scopeAllowsPath(rel, binding.write_scope)) {
-            return `Cybertron: write target "${rel}" is outside node write_scope`
+            return recordChildGuardDenial(`Cybertron: write target "${rel}" is outside node write_scope`)
           }
         }
       }
@@ -804,22 +856,26 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
         const spec = rolesManifest.roles[role]
         const command = extractShellCommand(exec)
         if (command && /[\n\r;|&<>`]|\$\(/.test(command)) {
-          return 'Cybertron: shell chaining, redirection, or substitution is denied'
+          return recordChildGuardDenial('Cybertron: shell chaining, redirection, or substitution is denied')
         }
-        if (spec.fencedShellCommands.length) {
-          const allowGrantedAskShell = role === 'nexus-prime' && binding.access_mode !== 'read-only'
-            && (binding.requires || []).some(k => ['pkg.install', 'device', 'deploy'].includes(k))
-          if (!allowGrantedAskShell) {
-            return `Cybertron: role ${role} must use cy_shell for software commands instead of raw ${toolName}`
-          }
+        const allowGrantedAskShell = role === 'nexus-prime' && binding.access_mode !== 'read-only'
+          && (binding.requires || []).some(k => ['pkg.install', 'device', 'deploy'].includes(k))
+        if (spec.fencedShellCommands.length && !allowGrantedAskShell) {
+          return recordChildGuardDenial(`Cybertron: role ${role} must use cy_shell for software commands instead of raw ${toolName}`)
         }
         if (!spec.canRawShell) {
-          return `Cybertron: role ${role} has no shell allow-list`
+          return recordChildGuardDenial(`Cybertron: role ${role} has no shell allow-list`)
         }
         if (command) {
           const verdict = shellRuleVerdict(spec.shellRules, command)
-          if (verdict === 'deny') return `Cybertron: shell command denied by policy for ${role}: ${command}`
-          if (verdict === 'unlisted') return `Cybertron: shell command is not allow-listed for ${role}: ${command}`
+          if (verdict === 'deny') return recordChildGuardDenial(`Cybertron: shell command denied by policy for ${role}: ${command}`)
+          if (verdict === 'unlisted') return recordChildGuardDenial(`Cybertron: shell command is not allow-listed for ${role}: ${command}`)
+          if (role === 'vector-prime' && binding.access_mode === 'read-only' && verdict === 'ask') {
+            return recordChildGuardDenial(`Cybertron: git write command is not allowed in read-only mode: ${command}`)
+          }
+          if (allowGrantedAskShell && spec.fencedShellCommands.length && verdict === 'allow') {
+            return recordChildGuardDenial(`Cybertron: role ${role} must use cy_shell for allow-listed build commands; raw ${toolName} is only for approved ask-level grants`)
+          }
         }
       }
       return undefined
@@ -861,7 +917,7 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
       let runId = args.run_id || activeRuns.get(hostId)
       if (runId) {
         const current = await callBridge('state', project, { run_id: runId }, exec?.signal, config)
-        if (current?.status === 'completed' || current?.status === 'superseded') {
+        if (current?.status === 'completed' || current?.status === 'superseded' || current?.status === 'cancelled') {
           activeRuns.delete(hostId)
           runId = null
         }
@@ -989,12 +1045,25 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
         } catch { /* opportunistic sandbox extension */ }
       }
       const explicitChild = args.childSessionId || args.child_session_id
-      if (explicitChild) {
-        const boundEntry = { ...dispatch, child_session_id: explicitChild }
-        childBindings.set(explicitChild, boundEntry)
-        await ensureChildBound(boundEntry, exec?.signal)
+      try {
+        if (explicitChild) {
+          const boundEntry = { ...dispatch, child_session_id: explicitChild }
+          childBindings.set(explicitChild, boundEntry)
+          await ensureChildBound(boundEntry, exec?.signal)
+        }
+        return pass()
+      } catch (error) {
+        activeDispatches.delete(callId)
+        const pendingIdx = pendingSpawns.indexOf(dispatch)
+        if (pendingIdx >= 0) pendingSpawns.splice(pendingIdx, 1)
+        if (explicitChild) childBindings.delete(explicitChild)
+        await callBridge('recover_dispatch', project, {
+          run_id: runId,
+          call_id: callId,
+          reason: `DSH preExecute aborted: ${error?.message || error}`,
+        }, undefined, config).catch(() => {})
+        throw error
       }
-      return pass()
     }
 
     if (binding && binding.kind === 'node') {
@@ -1017,13 +1086,20 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
           const canonicalProject = existsSync(binding.project)
             ? realpathSync(binding.project)
             : path.resolve(binding.project)
+          const baseDir = binding.worktree_path || binding.project
+          const externalSet = new Set(
+            (binding.external_scope || []).map(ext => canonicalizeTarget(binding.project, ext)).filter(Boolean),
+          )
           const targets = extractWriteTargets(exec)
           const kinds = new Set()
           let triggerTarget = null
           for (const rawTarget of targets) {
-            const canonicalTarget = canonicalizeTarget(binding.worktree_path || binding.project, rawTarget)
+            const canonicalTarget = canonicalizeTarget(baseDir, rawTarget)
             const targetForInfer = canonicalTarget || rawTarget
             if (binding.worktree_path && canonicalTarget && !outsideDirectory(binding.worktree_path, canonicalTarget)) {
+              continue
+            }
+            if (canonicalTarget && externalSet.has(canonicalTarget)) {
               continue
             }
             const targetKinds = inferGrantKinds(canonicalProject, mappedTool, { filePath: targetForInfer })
@@ -1100,7 +1176,32 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
     }
 
     if (child?.ctx) {
-      const personaText = buildRolePersona(binding.role, binding, binding.project)
+      let personaText = buildRolePersona(binding.role, binding, binding.project)
+      if (binding.kind === 'node' && ['micronus-prime', 'liege-maximo', 'megatronus'].includes(binding.role)) {
+        try {
+          const st = await callBridge('state', binding.project, { run_id: binding.run_id }, undefined, config)
+          if (binding.role === 'megatronus' && binding.nodeKind === 'verify') {
+            const receipts = (st?.planning_context?.checks || []).map(check => ({
+              node_id: check.node_id, target: check.gate, status: check.status,
+              plan_revision: check.plan_revision, receipt: check.receipt,
+            }))
+            personaText += '\n\n' + JSON.stringify({
+              run_id: st.run_id, revision: st.plan_revision,
+              criteria: st.intent_coverage, gates: st.passed_gates, receipts,
+              reviews: (st?.planning_context?.receipts || []).filter(r => r.review_reads)
+                .map(({ node_id, review_reads, evidence }) => ({ node_id, review_reads, evidence })),
+            })
+          } else if (binding.nodeKind === 'review' && st?.planning_context) {
+            personaText += '\n\n' + JSON.stringify({
+              scope: st.verification_scope,
+              diffs: st.planning_context.diffs,
+              checks: (st.planning_context.checks || []).map(({ node_id, gate, status, receipt }) => ({
+                node_id, gate, status, receipt,
+              })),
+            })
+          }
+        } catch { /* non-fatal context fetch */ }
+      }
       const childSystemPrompt = getService(child.ctx, 'systemPrompt')
       const childWorkingDirectory = getService(child.ctx, 'workingDirectory')
       const childTools = getService(child.ctx, 'tools')
@@ -1152,28 +1253,37 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
     const outputSha256 = digestText(outputText || '')
     const childSessionId = binding.child_session_id || `${binding.call_id}-child`
 
-    if (!binding.afterSent) {
-      await callBridge('after', binding.project, {
+    try {
+      if (!binding.afterSent) {
+        await callBridge('after', binding.project, {
+          run_id: binding.run_id,
+          call_id: binding.call_id,
+          token: binding.token,
+          child_session_id: childSessionId,
+          tool_status: toolStatus,
+          duration_ms: durationMs,
+          output_sha256: outputSha256,
+        }, undefined, config)
+        binding.afterSent = true
+      }
+      if (toolStatus === 'completed' && !binding.bound) {
+        await ensureChildBound(binding)
+      }
+      return await callBridge('finish', binding.project, {
         run_id: binding.run_id,
-        call_id: binding.call_id,
         token: binding.token,
         child_session_id: childSessionId,
-        tool_status: toolStatus,
-        duration_ms: durationMs,
-        output_sha256: outputSha256,
+        call_id: binding.call_id,
+        child_error: toolStatus !== 'completed',
       }, undefined, config)
-      binding.afterSent = true
+    } catch (error) {
+      await callBridge('recover_dispatch', binding.project, {
+        run_id: binding.run_id,
+        call_id: binding.call_id,
+        reason: `DSH settleBinding recovery: ${error?.message || error}`,
+      }, undefined, config).catch(() => {})
+      throw error
     }
-    if (toolStatus === 'completed' && !binding.bound) {
-      await ensureChildBound(binding)
-    }
-    return callBridge('finish', binding.project, {
-      run_id: binding.run_id,
-      token: binding.token,
-      child_session_id: childSessionId,
-      call_id: binding.call_id,
-      child_error: toolStatus !== 'completed',
-    }, undefined, config)
   }
 
   async function onSubagentEnd(info) {
@@ -1240,12 +1350,44 @@ export function createDshGovernance(ctx, projectOf, config = {}) {
     return settleBinding(existingBinding, stopReason, result?.content ?? result?.output ?? result?.text ?? '')
   }
 
+  const grantKey = (hostId, runId) => `${hostId}:${runId || '*'}`
+  const pushPendingGrant = (hostId, runId, requestId) => {
+    if (!hostId || !requestId) return
+    const key = grantKey(hostId, runId)
+    const list = pendingGrants.get(key) || []
+    list.push(requestId)
+    pendingGrants.set(key, list)
+  }
+  const peekPendingGrant = (hostId, runId) => {
+    const exact = pendingGrants.get(grantKey(hostId, runId))
+    if (exact?.length) return exact[0]
+    if (runId) {
+      const fallback = pendingGrants.get(grantKey(hostId, null))
+      if (fallback?.length) return fallback[0]
+    }
+    return null
+  }
+  const shiftPendingGrant = (hostId, runId) => {
+    for (const key of runId ? [grantKey(hostId, runId), grantKey(hostId, null)] : [grantKey(hostId, null)]) {
+      const list = pendingGrants.get(key)
+      if (list?.length) {
+        const popped = list.shift()
+        if (!list.length) pendingGrants.delete(key)
+        return popped
+      }
+    }
+    return null
+  }
+
   return {
     getActiveRun: hostId => activeRuns.get(hostId) || null,
     setActiveRun: (hostId, runId) => { if (hostId && runId) activeRuns.set(hostId, runId) },
-    getPendingGrant: hostId => pendingGrants.get(hostId) || null,
-    setPendingGrant: (hostId, requestId) => { if (hostId && requestId) pendingGrants.set(hostId, requestId) },
-    clearPendingGrant: hostId => pendingGrants.delete(hostId),
+    getPendingGrant: (hostId, runId) => peekPendingGrant(hostId, runId),
+    setPendingGrant: (hostId, requestIdOrRunId, maybeRequestId) => {
+      if (maybeRequestId !== undefined) pushPendingGrant(hostId, requestIdOrRunId, maybeRequestId)
+      else pushPendingGrant(hostId, null, requestIdOrRunId)
+    },
+    clearPendingGrant: (hostId, runId) => shiftPendingGrant(hostId, runId),
     getPendingSupersede: hostId => pendingSupersede.get(hostId) || null,
     setPendingSupersede: (hostId, entry) => { if (hostId) pendingSupersede.set(hostId, entry) },
     clearPendingSupersede: hostId => pendingSupersede.delete(hostId),

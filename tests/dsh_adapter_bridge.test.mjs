@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -37,7 +38,7 @@ const NODE = {
 }
 
 const ALL_TOOLS = [
-  'cy_plan', 'cy_state', 'cy_runs', 'cy_resume', 'cy_new_run',
+  'cy_plan', 'cy_state', 'cy_runs', 'cy_resume', 'cy_new_run', 'cy_cancel',
   'cy_capabilities', 'cy_ask', 'cy_escalate', 'cy_check', 'cy_shell',
   'cy_verify', 'cy_review_reject', 'cy_delete', 'cy_templates',
   'cy_metrics', 'cy_worktree_merge', 'cy_milestone',
@@ -387,14 +388,14 @@ test('dsh Cordis guard and subagent hooks enforce scopes, isolate parallel git w
   }
 })
 
-test('all 17 registered cy_* tools emit strict DSH-compatible JSON Schemas', () => {
+test('all 18 registered cy_* tools emit strict DSH-compatible JSON Schemas', () => {
   const registered = []
   const ctx = {
     tools: { register: (tool, opts) => registered.push({ tool, opts }) },
     workingDirectory: { ensure: async () => process.cwd() },
   }
   apply(ctx, { python: process.execPath })
-  assert.equal(registered.length, 17)
+  assert.equal(registered.length, 18)
 
   const checkNode = (node, loc) => {
     assert.equal(typeof node, 'object', `${loc} must be an object`)
@@ -623,7 +624,7 @@ test('apply and lifecycle hooks never touch uninjected Cordis ctx properties', a
 
     // Must not throw when loading under Cordis strict property proxy.
     apply(strictCtx, { python: 'python3' })
-    assert.equal(tools.size, 17)
+    assert.equal(tools.size, 18)
 
     const primaExec = { agent: { id: 'strict-prima' } }
     const plan = JSON.parse(await tools.get('cy_plan').execute({
@@ -1333,5 +1334,91 @@ test('DSH cy_plan defaults match OpenCode adaptive_verification and hides missin
     assert.match(lightThirteenth, /请勿添加人为 `depends_on`/)
   } finally {
     rmSync(project, { recursive: true, force: true })
+  }
+})
+
+test('DSH parity: cy_state wait alias, danger-full-access approval + guard, external_scope without write.expand deadlock, real evidence hash, and cy_cancel', async () => {
+  const project = mkdtempSync(path.join(os.tmpdir(), 'cybertron-dsh-parity-'))
+  const outDir = mkdtempSync(path.join(os.tmpdir(), 'cybertron-dsh-parity-out-'))
+  try {
+    mkdirSync(path.join(project, 'src'), { recursive: true })
+    writeFileSync(path.join(project, 'src', 'a.py'), 'A = 1\n')
+    const fullTarget = path.join(outDir, 'full.txt')
+    const extTarget = path.join(outDir, 'ext.md')
+
+    // 1. danger-full-access cy_plan requires approval and guard admits declared outside write_scope.
+    let approvalReply = 'rejected'
+    const hostDenied = makeMockCtx(project, { approval: () => approvalReply })
+    const plannerExec = { id: 'p-dfa', role: 'thirteenth' }
+    await assert.rejects(
+      hostDenied.tools.get('cy_plan').execute({
+        node: {
+          node_id: 'f1', kind: 'task', capability: 'doc.write', role: 'alpha-trion',
+          objective: 'Write outside in full access', write_scope: [fullTarget],
+          acceptance: ['done'], verifiers: ['scope_guard'],
+        },
+        access_mode: 'danger-full-access',
+      }, { agent: plannerExec }),
+      /human approval/,
+    )
+
+    approvalReply = 'allowed-once'
+    const host = makeMockCtx(project, { approval: () => approvalReply })
+    const primaExec = { agent: { id: 'prima-parity', session: { id: 'prima-parity' } } }
+    const dfaPlan = JSON.parse(await host.tools.get('cy_plan').execute({
+      node: {
+        node_id: 'f1', kind: 'task', capability: 'doc.write', role: 'alpha-trion',
+        objective: 'Write outside in full access', write_scope: [fullTarget],
+        acceptance: ['done'], verifiers: ['scope_guard'],
+      },
+      access_mode: 'danger-full-access',
+    }, { agent: primaExec.agent }))
+    assert.equal(host.approvalRequests.at(-1).toolName, 'cy_full_access_decision')
+
+    // Explicit run_id lookup on older run must not overwrite active run; wait=true alias accepted.
+    const stCheck = JSON.parse(await host.tools.get('cy_state').execute({
+      run_id: dfaPlan.run_id, wait: false,
+    }, primaExec))
+    assert.equal(stCheck.run_id, dfaPlan.run_id)
+
+    await host.runPreExecute({
+      toolName: 'subagent', callId: 'call-dfa', agent: primaExec.agent,
+      input: { description: dfaPlan.nodes[0].card, agentID: 'alpha-trion', childSessionId: 'child-dfa' },
+    })
+    const dfaChild = { agent: { id: 'child-dfa', parent: { id: 'prima-parity' } } }
+    assert.equal(host.runGuards({ ...dfaChild, toolName: 'write', input: { filePath: fullTarget } }), undefined)
+    await host.tools.get('cy_cancel').execute({ run_id: dfaPlan.run_id, reason: 'stop test' }, primaExec)
+    const cancelled = JSON.parse(await host.tools.get('cy_state').execute({ run_id: dfaPlan.run_id }, primaExec))
+    assert.equal(cancelled.status, 'cancelled')
+
+    // 2. external_scope preExecute skips gate_tool write.expand deadlock and settleBinding sends real output_sha256.
+    const host2 = makeMockCtx(project)
+    const prima2 = { agent: { id: 'prima-ext2', session: { id: 'prima-ext2' } } }
+    const extPlan = JSON.parse(await host2.tools.get('cy_plan').execute({
+      node: {
+        node_id: 'e1', kind: 'task', capability: 'doc.write', role: 'alpha-trion',
+        objective: 'Write single external file', write_scope: [], external_scope: [extTarget],
+        acceptance: ['written'], verifiers: ['scope_guard'],
+      },
+      objective: 'Ext write without deadlock',
+    }, prima2))
+    await host2.runPreExecute({
+      toolName: 'subagent', callId: 'call-e1', agent: prima2.agent,
+      input: { description: extPlan.nodes[0].card, agentID: 'alpha-trion', childSessionId: 'child-e1' },
+    })
+    const extChild = { agent: { id: 'child-e1', parent: { id: 'prima-ext2' } } }
+    const preWrite = await host2.runPreExecute({ ...extChild, toolName: 'write', input: { filePath: extTarget } })
+    assert.equal(preWrite.kind, 'allow')
+    writeFileSync(extTarget, 'done\n')
+    await host2.emitResult({
+      toolName: 'subagent', callId: 'call-e1', agent: prima2.agent,
+    }, { sessionID: 'child-e1', status: 'completed', output: 'UNIQUE_REAL_DSH_OUTPUT' })
+    const ledgerEvents = readFileSync(path.join(extPlan.run_dir, 'events.jsonl'), 'utf8')
+      .trim().split('\n').map(line => JSON.parse(line))
+    const returned = ledgerEvents.find(ev => ev.type === 'dispatch.returned')
+    assert.equal(returned.output_sha256, createHash('sha256').update('UNIQUE_REAL_DSH_OUTPUT').digest('hex'))
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+    rmSync(outDir, { recursive: true, force: true })
   }
 })

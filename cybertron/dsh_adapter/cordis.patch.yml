@@ -111,4 +111,4 @@
             name: '@local/cybertron-dsh'
             config:
               python: python3
-              timeoutMs: 120000
+              timeoutMs: 300000

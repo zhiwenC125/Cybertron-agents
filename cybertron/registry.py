@@ -111,6 +111,7 @@ THIRTEEN_PRIMES_REGISTRY: List[PrimeAgentSpec] = [
             PermissionRule("cy_ask", "*", PermissionEffect.ALLOW),
             PermissionRule("cy_escalate", "*", PermissionEffect.ALLOW),
             PermissionRule("cy_new_run", "*", PermissionEffect.ALLOW),
+            PermissionRule("cy_cancel", "*", PermissionEffect.ALLOW),
             PermissionRule("cy_runs", "*", PermissionEffect.ALLOW),
             PermissionRule("cy_resume", "*", PermissionEffect.ALLOW),
             PermissionRule("cy_worktree_merge", "*", PermissionEffect.ALLOW),
@@ -548,7 +549,7 @@ THIRTEEN_PRIMES_REGISTRY: List[PrimeAgentSpec] = [
         system_prompt=(
             "你是合体天（`nexus-prime`），负责构建准备、受控依赖管理、打包、部署执行及结果处理。\n"
             "1. 构建验证：使用 `cy_check(target=build)` 取得隔离构建回执。\n"
-            "2. 受控依赖管理：可在节点 `write_scope` 内修改已授权的依赖清单与锁文件（如 `package.json`、`pyproject.toml`、`Cargo.toml`、`go.mod` 及对应 lockfile）；运行包安装/更新命令前必须先经 `cy_escalate(kind=\"pkg.install\")` + 宿主人工审批。\n"
+            "2. 受控依赖管理：可在节点 `write_scope` 内修改已授权的依赖清单与锁文件（如 `package.json`、`pyproject.toml`、`Cargo.toml`、`go.mod` 及对应 lockfile）；需要运行包安装/更新命令但尚未获批时，须停止并向 `prima` 上报，由 `prima` 发起 `pkg.install` 人工授权后再执行。\n"
             "3. 实体与远程边界：设备上电、物理烧录和远程部署必须先明确目标设备、固件、擦写范围和回滚方案，并取得对应具体动作的人工批准。若当前受控派发环境中未提供可用的烧录/上电/远程部署工具，严禁猜测或模拟执行，必须列出全部缺项并直接报告 `BLOCKED`。\n"
             "4. 交付时按以下结构汇报给 `prima`：\n"
             "   - 状态：`DONE`、`FAILED` 或 `BLOCKED`\n"
@@ -840,7 +841,7 @@ PRIME_ROLES: Mapping[str, PrimeRole] = MappingProxyType({
                          if r.action == "read" and r.effect is PermissionEffect.ALLOW),
         write_roots=_ROLE_WRITE_ROOTS.get(spec.agent_id, ()),
         tool_mode="allow-list",
-        tool_classes=("task", "cy_state", "cy_ask", "cy_escalate", "cy_new_run",
+        tool_classes=("task", "cy_state", "cy_ask", "cy_escalate", "cy_new_run", "cy_cancel",
                       "cy_runs", "cy_resume", "cy_worktree_merge", "cy_milestone",
                       "question", "cy_templates", "cy_capabilities", "cy_metrics")
                      if spec.agent_id == "prima" else
@@ -865,7 +866,7 @@ def assert_catalog(roles: Mapping[str, PrimeRole] = PRIME_ROLES,
     if set(roles) != set(_ROLE_CAPABILITIES) or len(specs) != len(roles):
         raise ValueError("role catalogue must contain exactly thirteen unique agents")
     known_actions = {"*", "read", "glob", "grep", "edit", "shell", "subagent",
-                     "cy_state", "cy_plan", "cy_verify", "cy_ask", "cy_escalate", "cy_new_run", "cy_capabilities",
+                     "cy_state", "cy_plan", "cy_verify", "cy_ask", "cy_escalate", "cy_new_run", "cy_cancel", "cy_capabilities",
                      "cy_runs", "cy_resume", "cy_worktree_merge", "cy_milestone",
                      "cy_ask_decision", "cy_worktree_merge_decision", "cy_full_access_decision", "question", "cy_templates", "cy_metrics",
                      "cy_check", "cy_shell", "cy_delete", "cy_review_reject", "feishu_mcp_healthcheck*",

@@ -126,7 +126,7 @@ export function externalFileState(target) {
 
 /** A run that can no longer accept nodes; a new request may start a fresh run. */
 export function runIsTerminal(state) {
-  return Boolean(state) && (state.status === 'completed' || state.status === 'superseded')
+  return Boolean(state) && (state.status === 'completed' || state.status === 'superseded' || state.status === 'cancelled');
 }
 const REVIEWER_DENY = [
   '.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx', '*.keystore',
@@ -238,7 +238,22 @@ export function createCircuitBreaker({ maxIdentical = 2, maxConsecutive = 4 } = 
     let target = '';
     if (typeof input === 'string') target = input.slice(0, 200);
     else if (input && typeof input === 'object') {
-      target = String(input.path ?? input.filePath ?? input.file ?? input.command ?? input.cmd ?? input.target ?? input.pattern ?? '').slice(0, 200);
+      if (Array.isArray(input.commands)) {
+        target = JSON.stringify(input.commands).slice(0, 200);
+      } else if (Array.isArray(input.nodes)) {
+        target = `nodes:${input.nodes.map(n => n?.node_id || '').join(',')}:${input.objective || ''}`.slice(0, 200);
+      } else if (input.node_id && input.kind) {
+        target = `${input.node_id}:${input.kind}:${input.reason || ''}`.slice(0, 200);
+      } else if (input.agentID || input.agent || input.agentId || input.description) {
+        target = `${input.agentID ?? input.agent ?? input.agentId ?? ''}:${input.description ?? ''}`.slice(0, 200);
+      } else {
+        target = String(
+          input.path ?? input.filePath ?? input.file ?? input.command ?? input.cmd ?? input.target ?? input.pattern ?? '',
+        ).slice(0, 200);
+        if (!target) {
+          try { target = JSON.stringify(input).slice(0, 200); } catch { target = ''; }
+        }
+      }
     }
     return `${tool}:${target}`;
   };

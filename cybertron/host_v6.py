@@ -1662,6 +1662,12 @@ class V6HostBridge:
                 starts[event["call_id"]] = node_id
                 active_calls[event["call_id"]] = {"node_id": node_id, "call_id": event["call_id"],
                                                   "child_session_id": None}
+            elif event["type"] == "dispatch.bound" and event.get("call_id"):
+                if event["call_id"] in starts:
+                    if event.get("child_session_id"):
+                        child.setdefault(starts[event["call_id"]], event.get("child_session_id"))
+                        if event["call_id"] in active_calls and not active_calls[event["call_id"]].get("child_session_id"):
+                            active_calls[event["call_id"]]["child_session_id"] = event.get("child_session_id")
             elif event["type"] == "dispatch.returned" and event.get("call_id"):
                 if event["call_id"] in starts:
                     child[starts[event["call_id"]]] = event.get("child_session_id")
@@ -2852,7 +2858,9 @@ class V6HostBridge:
                       and event.get("call_id") == call_id), None)
         returned = next((event for event in events if event["type"] == "dispatch.returned"
                          and event.get("call_id") == call_id), None)
-        if not start or not returned or returned.get("child_session_id") != child_session_id:
+        is_dsh_prebind = (self._host(run_id) == "dsh" and returned is None
+                          and isinstance(child_session_id, str) and bool(child_session_id))
+        if not start or (not is_dsh_prebind and (not returned or returned.get("child_session_id") != child_session_id)):
             raise HostBridgeError("child session does not match dispatch")
         node = self._graph(run_id).nodes[start["node_id"]]
         if write_scope != list(node.write_scope):
@@ -3042,8 +3050,12 @@ class V6HostBridge:
             raise HostBridgeError("no matching active dispatch")
         if tool_status not in {"completed", "error", "cancelled"} or type(duration_ms) is not int or duration_ms < 0:
             raise HostBridgeError("invalid host tool result")
+        bound_event = next((event for event in reversed(self.events(run_id))
+                            if event["type"] == "dispatch.bound" and event.get("call_id") == call_id), None)
         if tool_status == "completed" and (not isinstance(child_session_id, str) or not child_session_id):
             raise HostBridgeError("native subagent session ID is required")
+        if tool_status == "completed" and bound_event and bound_event.get("child_session_id") != child_session_id:
+            raise HostBridgeError("child session does not match dispatch")
         self._append(run_id, "dispatch.returned", call_id=call_id,
                      child_session_id=child_session_id, tool_status=tool_status,
                      duration_ms=duration_ms, output_sha256=output_sha256 or _hash(b""))

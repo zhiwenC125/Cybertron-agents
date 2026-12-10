@@ -137,7 +137,7 @@ test('plugin registers native hooks and rejects invalid dispatch visibly', async
   await assert.rejects(shell({ tool: 'edit', agent: 'solus-prime', sessionID: 'bound-shell-child-4',
     input: { path: '.cybertron/project.json' } }), /protected/);
   assert.deepEqual([...tools.keys()], ['cy_plan', 'cy_state', 'cy_runs', 'cy_resume',
-    'cy_ask', 'cy_new_run', 'cy_escalate',
+    'cy_ask', 'cy_cancel', 'cy_new_run', 'cy_escalate',
     'cy_templates', 'cy_capabilities', 'cy_metrics', 'cy_shell', 'cy_check', 'cy_worktree_merge', 'cy_milestone', 'cy_verify', 'cy_delete', 'cy_review_reject']);
   await assert.rejects(tools.get('cy_milestone').execute({ action: 'list' },
     { agent: 'solus-prime', sessionID: 'bound-shell-child' }), /Only prima and thirteenth/);
@@ -781,6 +781,86 @@ test('light mode allows direct workspace roles while enforcing hard redlines and
     assert.equal(evalEvent.effect, 'allow');
     assert.equal(approvals.at(-1).action, 'edit');
     rmSync(outsideTarget, { force: true });
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('OpenCode cy_ask denial calls grant_deny, cy_cancel stops run, and prima is exempt from circuit breaker', async () => {
+  const project = mkdtempSync(path.join(tmpdir(), 'cybertron-v6-deny-runtime-'));
+  try {
+    mkdirSync(path.join(project, 'src'), { recursive: true });
+    writeFileSync(path.join(project, 'src', 'app.py'), 'X = 1\n');
+    let denyAsk = true;
+    const storage = new Map();
+    const tools = new Map();
+    const toolHooks = new Map();
+    const sessionHooks = new Map();
+    const ctx = {
+      location: { project: { canonical: project } },
+      tool: {
+        registry: { edit: editor => {} },
+        hook: (name, fn) => toolHooks.set(name, fn),
+      },
+      permission: {
+        assert: async ({ action }) => {
+          if (action === 'cy_ask_decision' && denyAsk) throw new Error('user denied permission');
+        },
+      },
+      session: {
+        hook: (name, fn) => sessionHooks.set(name, fn),
+        get: async ({ sessionID }) => ({ id: sessionID, agent: sessionID.startsWith('plan') ? 'thirteenth' : 'prima', parentID: sessionID.startsWith('plan') ? 'parent-deny' : null }),
+        wait: async () => {},
+        update: async () => {},
+      },
+      storage: {
+        get: async key => storage.get(key),
+        set: async (key, value) => storage.set(key, value),
+        remove: async key => storage.delete(key),
+      },
+    };
+    const plugin = (await import('../cybertron/v6_plugin/cybertron.js')).default;
+    await plugin.setup({
+      ...ctx,
+      tool: {
+        ...ctx.tool,
+        transform: fn => fn({ add: t => tools.set(t.name, t), update: () => {} }),
+      },
+    });
+    const plan = JSON.parse((await tools.get('cy_plan').execute({
+      node: {
+        node_id: 'deps', kind: 'task', capability: 'build.config', role: 'nexus-prime',
+        objective: 'Add dep', write_scope: ['package.json'], requires: ['pkg.install'],
+      },
+      objective: 'Test deny cleanup',
+    }, { agent: 'thirteenth', sessionID: 'plan-deny' })).content);
+    await storage.set('run/parent-deny', plan.run_id);
+
+    await tools.get('cy_escalate').execute({
+      run_id: plan.run_id, node_id: 'deps', kind: 'pkg.install', reason: 'install zod',
+    }, { agent: 'prima', sessionID: 'parent-deny' });
+
+    await assert.rejects(
+      tools.get('cy_ask').execute({ question: 'Approve install?' }, { agent: 'prima', sessionID: 'parent-deny' }),
+      /denied/,
+    );
+    const afterDeny = JSON.parse((await tools.get('cy_state').execute({}, { agent: 'prima', sessionID: 'parent-deny' })).content);
+    assert.ok(afterDeny.denied_nodes?.deps);
+    assert.deepEqual(afterDeny.ready_nodes, []);
+
+    // Even after 5 prima errors, circuit breaker does not brick prima session.
+    for (let i = 0; i < 5; i++) {
+      await assert.rejects(toolHooks.get('execute.before')({
+        tool: 'bash', agent: 'prima', sessionID: 'parent-deny', callID: `err-${i}`, input: { command: 'echo x' },
+      }));
+    }
+    await tools.get('cy_cancel').execute({ run_id: plan.run_id, reason: 'clean stop' }, { agent: 'prima', sessionID: 'parent-deny' });
+    const cancelled = JSON.parse((await tools.get('cy_state').execute({}, { agent: 'prima', sessionID: 'parent-deny' })).content);
+    assert.equal(cancelled.status, 'cancelled');
+
+    const primaTools = { cy_delete: {}, cy_verify: {}, subagent: {} };
+    await sessionHooks.get('context')({ agent: 'prima', sessionID: 'parent-deny', model: { providerID: 'x', id: 'y' }, tools: primaTools, system: [] });
+    assert.equal(primaTools.cy_delete, undefined);
   } finally {
     rmSync(project, { recursive: true, force: true });
   }

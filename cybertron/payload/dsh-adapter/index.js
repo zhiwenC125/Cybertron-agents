@@ -13,6 +13,7 @@ import {
   getService,
   hostIdOf,
   jsonResult,
+  readGovernanceMode,
   rolesManifest,
 } from './bridge.js'
 
@@ -108,7 +109,7 @@ function parseObjectInput(raw, label) {
 }
 
 function runIsTerminal(state) {
-  return Boolean(state) && (state.status === 'completed' || state.status === 'superseded')
+  return Boolean(state) && (state.status === 'completed' || state.status === 'superseded' || state.status === 'cancelled')
 }
 
 const NODE_SCHEMA = {
@@ -124,7 +125,7 @@ const NODE_SCHEMA = {
     write_scope: { type: 'array', items: { type: 'string' }, description: 'Project-relative write paths; [] for read-only/review/verify.' },
     external_scope: { type: 'array', items: { type: 'string' }, description: 'Literal outside-project path (single file).' },
     acceptance: { type: 'array', items: { type: 'string' }, description: 'Non-empty list of node acceptance criteria.' },
-    verifiers: { type: 'array', items: { type: 'string' }, description: 'Must include "scope_guard"; tasks may add "loop1".' },
+    verifiers: { type: 'array', items: { type: 'string' }, description: 'Must include "scope_guard"; tasks may add fixed check targets (e.g. "test", "lint") or "loop1".' },
     satisfies: { type: 'array', items: { type: 'string' }, description: 'Lowercase intent.done IDs covered by this node.' },
     requires: { type: 'array', items: { type: 'string' }, description: 'Explicit grant kinds, e.g. pkg.install, vcs.write.' },
     check_target: { type: 'string', description: 'Fixed check target for kind=verify (e.g. test, lint, build, sim) or diagnose.' },
@@ -135,9 +136,13 @@ const NODE_SCHEMA = {
 }
 
 export function apply(ctx, config = {}) {
+  let lastKnownProject = ''
   const projectOf = async exec => {
-    if (exec?.agent === undefined) return process.cwd()
-    return ctx.workingDirectory.ensure(exec.agent, exec.signal)
+    const resolved = exec?.agent === undefined
+      ? process.cwd()
+      : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+    if (resolved) lastKnownProject = resolved
+    return resolved
   }
 
   const gov = createDshGovernance(ctx, projectOf, config)
@@ -225,6 +230,7 @@ export function apply(ctx, config = {}) {
       seed_from_run_id: { type: 'string' },
       change_reason: { type: 'string' },
       access_mode: { type: 'string', enum: ['read-only', 'workspace-write', 'danger-full-access'] },
+      require_approval: { type: 'boolean', description: 'Set true to require explicit human plan approval before any node can dispatch.' },
       slug: { type: 'string' },
       session_title: { type: 'string' },
       gates: { type: 'array', items: { type: 'string' } },
@@ -287,6 +293,16 @@ export function apply(ctx, config = {}) {
         const nodesList = Array.isArray(payload.nodes) ? payload.nodes : (payload.node ? [payload.node] : [])
         const hasExplicitVerify = nodesList.some(item => item?.kind === 'verify')
         const effectiveAccessMode = payload.access_mode || 'workspace-write'
+        if (effectiveAccessMode === 'danger-full-access') {
+          const decision = await gov.requestApproval(
+            exec,
+            'cy_full_access_decision',
+            'Approve unrestricted project and external writes (danger-full-access)',
+          )
+          if (decision !== 'allowed-once') {
+            throw new Error(`Cybertron: danger-full-access plan requires human approval (received ${decision})`)
+          }
+        }
         result = await callBridge('plan', project, {
           node: payload.node && hashNodeContent(payload.node),
           nodes: Array.isArray(payload.nodes) ? payload.nodes.map(hashNodeContent) : payload.nodes,
@@ -304,6 +320,7 @@ export function apply(ctx, config = {}) {
           seed_from_run_id: payload.seed_from_run_id,
           change_reason: changeReason,
           access_mode: payload.access_mode,
+          require_approval: Boolean(payload.require_approval),
           slug: payload.slug,
           session_title: payload.session_title,
           gates: payload.gates,
@@ -312,6 +329,14 @@ export function apply(ctx, config = {}) {
           host_session_id: ownerId,
           host: 'dsh',
         }, exec?.signal, config)
+        if (effectiveAccessMode === 'danger-full-access' && result?.run_id) {
+          await callBridge('ask', project, {
+            run_id: result.run_id,
+            question: 'Approve unrestricted project and external writes',
+            approved: true,
+            source: 'dsh.approval',
+          }, exec?.signal, config)
+        }
         gov.clearPendingSupersede(ownerId)
       }
       if (result?.run_id) {
@@ -328,6 +353,7 @@ export function apply(ctx, config = {}) {
     description: 'Read one Cybertron run ledger projection, including node status, ready nodes, pending_merges, milestone checkpoints, gates, and next_actions.',
     parameters: {
       run_id: { type: 'string', description: 'Cybertron run id. Optional when a run is already active in this session.' },
+      wait: { type: 'boolean', description: 'Run pending fixed verification checks (alias for verify_pending).' },
       verify_pending: { type: 'boolean', description: 'Run pending fixed verification checks.' },
       retry_checks: { type: 'boolean', description: 'Retry failed fixed verification checks.' },
     },
@@ -338,10 +364,13 @@ export function apply(ctx, config = {}) {
       const project = await projectOf(exec)
       const state = await callBridge('state', project, {
         run_id: runId,
-        verify_pending: Boolean(args.verify_pending),
+        verify_pending: Boolean(args.verify_pending || args.wait),
         retry_checks: Boolean(args.retry_checks),
       }, exec?.signal, config)
-      gov.setActiveRun(hostIdOf(exec), runId)
+      const hostId = hostIdOf(exec)
+      if (!gov.getActiveRun(hostId) || !args.run_id) {
+        gov.setActiveRun(hostId, state?.run_id || runId)
+      }
       return jsonResult(state)
     },
   })
@@ -417,6 +446,26 @@ export function apply(ctx, config = {}) {
     },
   })
 
+  // 5b. cy_cancel
+  registerRoleTool({
+    name: 'cy_cancel',
+    description: 'Cancel an active, awaiting_approval, or unfinished Cybertron run so no further nodes or sibling dispatches can execute.',
+    parameters: {
+      run_id: { type: 'string', description: 'Optional Cybertron run id to cancel.' },
+      reason: { type: 'string', description: 'Optional cancellation reason.' },
+    },
+    output: jsonOutput,
+    async execute(args = {}, exec) {
+      assertRoleAdmitted(exec, 'cy_cancel')
+      const runId = resolveRunId(args, exec)
+      const project = await projectOf(exec)
+      return jsonResult(await callBridge('cancel_run', project, {
+        run_id: runId,
+        reason: args.reason || 'cancelled by user',
+      }, exec?.signal, config))
+    },
+  })
+
   // 6. cy_capabilities
   registerRoleTool({
     name: 'cy_capabilities',
@@ -451,7 +500,7 @@ export function apply(ctx, config = {}) {
         throw new Error('cannot request human input during an active dispatch')
       }
       const decision = await gov.requestApproval(exec, 'cy_ask', args.question.trim())
-      const pendingRequestId = gov.getPendingGrant(hostId)
+      const pendingRequestId = gov.getPendingGrant(hostId, runId)
 
       if (decision === 'rejected' || decision === 'cancelled') {
         if (pendingRequestId) {
@@ -460,7 +509,12 @@ export function apply(ctx, config = {}) {
             request_id: pendingRequestId,
             reason: `Human ${decision} request via DSH approval card`,
           }, exec?.signal, config)
-          gov.clearPendingGrant(hostId)
+          gov.clearPendingGrant(hostId, runId)
+        } else if (current.awaiting_approval) {
+          await callBridge('cancel_run', project, {
+            run_id: runId,
+            reason: `Human ${decision} plan approval via DSH approval card`,
+          }, exec?.signal, config).catch(() => {})
         }
         throw new Error(`Cybertron: human ${decision} approval for "${args.question.trim()}"`)
       }
@@ -479,12 +533,15 @@ export function apply(ctx, config = {}) {
             approver: 'human',
             via: 'dsh.approval',
           }, exec?.signal, config)
-          gov.clearPendingGrant(hostId)
+          gov.clearPendingGrant(hostId, runId)
           return jsonResult({ ...result, approval: decision, grant })
         }
         return jsonResult({ ...result, approval: decision })
       }
 
+      if (pendingRequestId) {
+        gov.clearPendingGrant(hostId, runId)
+      }
       const result = await callBridge('ask', project, {
         run_id: runId,
         question: args.question.trim(),
@@ -505,8 +562,8 @@ export function apply(ctx, config = {}) {
       scope: { type: 'object', additionalProperties: true, description: 'Grant scope.' },
       constraints: { type: 'object', additionalProperties: true, description: 'Grant constraints.' },
       reason: { type: 'string', description: 'Human-readable justification.' },
-      ttl_seconds: { type: 'number', description: 'Optional grant TTL in seconds.' },
-      mode: { type: 'string', description: 'once, run, or standing.' },
+      ttl_seconds: { type: 'integer', description: 'Optional grant TTL in seconds (>= 60).' },
+      mode: { type: 'string', enum: ['once', 'run', 'standing'], description: 'Grant duration mode.' },
     },
     output: jsonOutput,
     async execute(args, exec) {
@@ -524,7 +581,7 @@ export function apply(ctx, config = {}) {
         mode: args.mode || undefined,
       }, exec?.signal, config)
       if (result?.request_id) {
-        gov.setPendingGrant(hostIdOf(exec), result.request_id)
+        gov.setPendingGrant(hostIdOf(exec), result.run_id || runId, result.request_id)
       }
       return jsonResult(result)
     },
@@ -552,21 +609,33 @@ export function apply(ctx, config = {}) {
             (args.node_id && args.node_id !== binding.node_id)) {
           throw new Error('cy_check arguments do not match bound child node')
         }
-        return jsonResult(await callBridge('check', binding.project, {
+        const res = await callBridge('check', binding.project, {
           run_id: binding.run_id,
           target: args.target,
           call_id: binding.call_id,
           node_id: binding.node_id,
           child_session_id: binding.child_session_id,
-        }, exec?.signal, config))
+        }, exec?.signal, config)
+        return jsonResult({
+          target: res.target, status: res.status, receipts: res.receipts,
+          diagnostic: res.diagnostic, reused: res.reused, check_id: res.check_id,
+        })
+      }
+      const role = gov.roleOfAgent(exec?.agent)
+      if (role && !['quintus-prime', 'micronus-prime', 'nexus-prime', 'alchemist'].includes(role)) {
+        throw new Error(`Cybertron: role "${role}" is not permitted to invoke cy_check`)
       }
       const runId = resolveRunId(args, exec)
       if (!args.node_id) throw new Error('cy_check requires node_id when not running inside a bound child session')
-      return jsonResult(await callBridge('check', await projectOf(exec), {
+      const res = await callBridge('check', await projectOf(exec), {
         run_id: runId,
         target: args.target,
         node_id: args.node_id,
-      }, exec?.signal, config))
+      }, exec?.signal, config)
+      return jsonResult({
+        target: res.target, status: res.status, receipts: res.receipts,
+        diagnostic: res.diagnostic, reused: res.reused, check_id: res.check_id,
+      })
     },
   })
 
@@ -753,6 +822,9 @@ export function apply(ctx, config = {}) {
       if (approval === 'unavailable') {
         throw new Error('Cybertron: worktree merge requires DSH user approval service')
       }
+      if (approval === 'cancelled') {
+        throw new Error('Cybertron: worktree merge approval cancelled by user')
+      }
       const decision = approval === 'allowed-once' ? 'merge' : 'keep_branch'
       const result = await callBridge('worktree_merge', project, {
         run_id: runId,
@@ -796,6 +868,7 @@ export function apply(ctx, config = {}) {
     interpolate: false,
     text: ({ agent }) => {
       if (gov.roleOfAgent(agent) !== 'prima') return ''
+      const mode = readGovernanceMode(lastKnownProject || agent?.workingDirectory || agent?.cwd || process.cwd())
       const roster = rolesManifest.roleIds
         .filter(id => id !== 'prima')
         .map(id => {
@@ -803,7 +876,7 @@ export function apply(ctx, config = {}) {
           return `- \`${r.id}\`（${r.cnName}）: ${r.description}`
         })
         .join('\n')
-      return `Cybertron 十三天尊分工目录（仅存在一个 Cybertron 预设；调用 subagent 时自动注入对应天尊人设与工具边界）：\n${roster}`
+      return `Cybertron 十三天尊分工目录（当前 governance_mode=${mode}；仅存在一个 Cybertron 预设；调用 subagent 时自动注入对应天尊人设与工具边界）：\n${roster}`
     },
   })
 

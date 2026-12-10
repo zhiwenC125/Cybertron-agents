@@ -89,6 +89,7 @@ test('only a completed run frees the session for a new plan', () => {
   assert.equal(runIsTerminal({ status: 'running' }), false);
   assert.equal(runIsTerminal({ status: 'blocked' }), false);
   assert.equal(runIsTerminal({ status: 'superseded' }), true);
+  assert.equal(runIsTerminal({ status: 'cancelled' }), true);
   assert.equal(runIsTerminal(null), false);
   assert.equal(reviewerPathDenied('.env'), true);
   assert.equal(reviewerPathDenied('.ssh/id_rsa'), true);
@@ -109,6 +110,14 @@ test('runtime circuit breaker trips on identical and consecutive failures and re
     cb.recordFailure('s2', 'shell', { command: `cmd-${i}` });
   }
   assert.throws(() => cb.check('s2', 'shell', { command: 'cmd-other' }), /Circuit Breaker/);
+
+  // Distinct cy_shell/cy_plan/cy_escalate arguments do not collide on identical signature.
+  cb.recordFailure('s3', 'cy_shell', { commands: [['python3', '-m', 'unittest']] });
+  cb.recordFailure('s3', 'cy_shell', { commands: [['node', '--test']] });
+  cb.check('s3', 'cy_shell', { commands: [['ruff', 'check']] });
+  cb.recordFailure('s4', 'cy_escalate', { node_id: 'n1', kind: 'pkg.install' });
+  cb.recordFailure('s4', 'cy_escalate', { node_id: 'n2', kind: 'vcs.write' });
+  cb.check('s4', 'cy_escalate', { node_id: 'n3', kind: 'deploy' });
 });
 
 test('JS grant inference, dangerous commands, and direct light permission rules match policy', () => {
