@@ -9,8 +9,10 @@ import sys
 from pathlib import Path
 
 from .host_v6 import HostBridgeError, PlanValidationError, V6HostBridge
+from .project_config import ProjectConfigError, load_project_config
 from .templates import bug_fix_template, read_only_scan_template
 from .profiles import CheckRejected, run_check
+from .worktree import WorktreeError
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -24,17 +26,20 @@ def main(argv: list[str] | None = None) -> int:
                                              "gate_tool", "capabilities", "planning_tools", "verify_acceptance",
                                              "planning_handoff", "review_read", "delete_path",
                                              "worktree_merge", "milestone",
-                                             "approve_plan", "cancel_run"))
+                                             "approve_plan", "cancel_run", "recover_dispatch"))
     parser.add_argument("--project", type=Path, required=True)
     args = parser.parse_args(argv)
     data = json.load(sys.stdin)
     bridge = V6HostBridge(args.project) if args.operation != "check" else None
     try:
         if args.operation == "check":
-            result = (V6HostBridge(args.project).check(
-                data["run_id"], data["target"], data.get("call_id"),
-                data.get("node_id"), data.get("child_session_id"))
-                      if data.get("run_id") else run_check(args.project, data["target"]))
+            if data.get("run_id"):
+                result = V6HostBridge(args.project).check(
+                    data["run_id"], data["target"], data.get("call_id"),
+                    data.get("node_id"), data.get("child_session_id"))
+            else:
+                cfg = load_project_config(args.project)
+                result = run_check(args.project, data["target"], in_place=cfg.in_place_checks)
         elif args.operation == "fenced_shell":
             def cancel(_signum, _frame):
                 raise KeyboardInterrupt
@@ -107,6 +112,11 @@ def main(argv: list[str] | None = None) -> int:
                 via=data.get("via", "host"))
         elif args.operation == "cancel_run":
             result = bridge.cancel_run(data["run_id"], reason=data.get("reason", ""))
+        elif args.operation == "recover_dispatch":
+            result = bridge.recover_dispatch(
+                data["run_id"],
+                call_id=data.get("call_id"),
+                reason=data.get("reason", "recovered orphaned dispatch"))
         elif args.operation == "metrics":
             result = V6HostBridge(args.project).metrics(data.get("run_id"))
         elif args.operation == "plan":
@@ -189,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     except PlanValidationError as exc:
         print(json.dumps({"error": str(exc), "findings": exc.findings}, ensure_ascii=False))
         return 2
-    except (HostBridgeError, CheckRejected, KeyError, ValueError) as exc:
+    except (HostBridgeError, CheckRejected, ProjectConfigError, WorktreeError, KeyError, ValueError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False))
         return 2
     print(json.dumps(result, ensure_ascii=False))

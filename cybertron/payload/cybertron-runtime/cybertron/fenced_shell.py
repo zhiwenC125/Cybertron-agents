@@ -26,7 +26,7 @@ class ShellRejected(ValueError):
     pass
 
 
-_SYSTEM_BIN = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
+_SYSTEM_BIN = ("/opt/homebrew/bin", "/opt/homebrew/opt/llvm/bin", "/usr/local/bin", "/usr/bin", "/bin")
 _SYSTEM_READ = (
     "/usr/bin", "/bin", "/usr/lib", "/usr/share", "/System/Library", "/Library/Developer/CommandLineTools",
     "/Library/Frameworks/Python.framework", "/private/var/db/xcode_select_link", "/private/var/select",
@@ -179,7 +179,9 @@ def _run(argv: list[str], cwd: Path, env: dict[str, str], deadline: float) -> tu
                         break
                     block = os.read(process.stdout.fileno(), 16384)
                     if not block:
-                        process.wait(timeout=max(0, deadline - time.monotonic()))
+                        rem = deadline - time.monotonic()
+                        if process.poll() is None:
+                            process.wait(timeout=max(0.05, rem))
                         break
                     limit = _OUTPUT_LIMIT - len(chunks)
                     chunks.extend(block[:limit])
@@ -187,13 +189,15 @@ def _run(argv: list[str], cwd: Path, env: dict[str, str], deadline: float) -> tu
                         status = "output_limit"
                         break
         except subprocess.TimeoutExpired:
-            status = "timeout"
+            if process.poll() is None:
+                status = "timeout"
         finally:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
     code = {"timeout": 124, "output_limit": 125}.get(status, process.returncode)
     return code, bytes(chunks), status
 

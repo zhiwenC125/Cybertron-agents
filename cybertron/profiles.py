@@ -54,7 +54,8 @@ _DEFAULT_CHECK_IGNORE = frozenset({
     ".git", "node_modules", ".venv", "venv", "__pycache__",
     ".mypy_cache", ".pytest_cache", ".ruff_cache", ".cache",
     ".next", ".nuxt", ".turbo", ".svelte-kit", ".parcel-cache",
-    "coverage", ".tox", ".eggs", "dist", "target", ".gradle", ".idea",
+    "coverage", ".coverage", "tsconfig.tsbuildinfo", ".tox", ".eggs",
+    "dist", "target", ".gradle", ".idea",
 })
 
 
@@ -221,11 +222,36 @@ def _run(argv: list[str], cwd: Path, scratch: Path) -> CheckReceipt:
                         hashlib.sha256(output.encode()).hexdigest(), output)
 
 
+_SAFE_ENV_EXACT = frozenset({
+    "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "SHELL", "USER", "LOGNAME",
+    "VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONPATH", "NODE_PATH", "CARGO_HOME",
+    "RUSTUP_HOME", "GOPATH", "GOCACHE", "DEVELOPER_DIR", "SDKROOT",
+    "PYTHONDONTWRITEBYTECODE", "PYTHONHASHSEED", "CI",
+})
+_SECRET_ENV_SUBSTRINGS = (
+    "KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTH",
+    "COOKIE", "SESSION", "FEISHU", "OPENAI", "DEEPSEEK", "ANTHROPIC", "AWS_",
+)
+
+
+def _sanitized_in_place_env() -> dict[str, str]:
+    env: dict[str, str] = {}
+    for key, value in os.environ.items():
+        upper = key.upper()
+        if key in _SAFE_ENV_EXACT or upper.startswith("LC_") or upper.startswith("CYBERTRON_"):
+            if key == "CYBERTRON_SANDBOX" or not any(sub in upper for sub in _SECRET_ENV_SUBSTRINGS):
+                env[key] = value
+                continue
+        if not any(sub in upper for sub in _SECRET_ENV_SUBSTRINGS):
+            env[key] = value
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env.setdefault("PYTHONHASHSEED", "0")
+    return env
+
+
 def _run_in_place(argv: list[str], cwd: Path) -> CheckReceipt:
     """Run a check command directly in the project workspace without full copytree."""
-    env = dict(os.environ)
-    env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
-    env.setdefault("PYTHONHASHSEED", "0")
+    env = _sanitized_in_place_env()
     command = " ".join(argv)
     try:
         result = subprocess.run(argv, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE,
@@ -328,8 +354,12 @@ def _execute_check(root: Path, profile: str, target: str, inputs_sha256: str,
             ):
                 raise CheckRejected("ARM CMake profile did not select an ARM cross compiler")
             if target == "lint":
-                sources = sorted({str(Path(entry["file"]).resolve().relative_to(root))
-                                  for entry in database if Path(entry["file"]).suffix == ".c"})
+                sources = sorted({
+                    str(Path(entry["file"]).resolve().relative_to(root))
+                    for entry in database
+                    if Path(entry["file"]).suffix == ".c"
+                    and (root == Path(entry["file"]).resolve() or root in Path(entry["file"]).resolve().parents)
+                })
                 if not sources:
                     raise CheckRejected("CMake compile database contains no C sources")
                 receipts.append(runner([_binary("clang-tidy"), "-p", "build",
