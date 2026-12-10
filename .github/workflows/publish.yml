@@ -47,6 +47,7 @@ jobs:
       - name: Run release gates
         run: |
           python -m unittest discover -s tests -v
+          node --test tests/*.test.mjs
           python -m cybertron.stage5_verify
           python cybertron_primes_engine.py
 

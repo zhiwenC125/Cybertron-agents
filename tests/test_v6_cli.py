@@ -51,6 +51,7 @@ class V6CliTests(unittest.TestCase):
         code, text, err = self.output(["show", self.run_id])
         self.assertEqual(code, 0)
         self.assertEqual(err, "")
+        self.assertIn("governance_mode:", text)
         self.assertIn("coverage: 0/1", text)
         self.assertIn("d1", text)
 
@@ -109,6 +110,11 @@ class V6CliTests(unittest.TestCase):
         self.assertIn("警告:", err)
         self.assertIn("bad-json-dir", err)
         self.assertIn("00000000-0000-0000-0000-000000000000", err)
+
+        show_code, show_out, show_err = self.output(["show", self.run_id])
+        self.assertEqual(show_code, 0)
+        self.assertEqual(show_err, "")
+        self.assertIn(self.run_id, show_out)
 
     def test_symlinked_storage_returns_exit_code_2(self):
         with tempfile.TemporaryDirectory() as outer, tempfile.TemporaryDirectory() as target:

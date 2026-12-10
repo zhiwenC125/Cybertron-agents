@@ -93,6 +93,10 @@ def cmd_runs(args) -> int:
 
 def _resolve_run_id(project: Path, run_ref: str) -> str:
     """Resolve full run_id, unique prefix (e.g. 8-char short ID), or slug."""
+    if run_ref and "/" not in run_ref and "\\" not in run_ref and run_ref not in (".", ".."):
+        exact_dir = project / ".cybertron" / "runs" / run_ref
+        if (exact_dir / "run.json").is_file() and (exact_dir / "ledger.jsonl").is_file():
+            return run_ref
     runs = _runs(project)
     for item in runs:
         if item["meta"].get("run_id") == run_ref:
@@ -138,6 +142,7 @@ def cmd_show(args) -> int:
     print(f"slug: {meta.get('slug', '-')}")
     print(f"status: {state['status']}")
     print(f"access_mode: {state['access_mode']}")
+    print(f"governance_mode: {state.get('governance_mode', '-')}")
     print(f"parent: {meta.get('parent_run_id') or '-'}")
     print(f"superseded_by: {meta.get('superseded_by') or '-'}")
     print(f"intent: {state.get('intent', {}).get('goal') if state.get('intent') else '-'}")
