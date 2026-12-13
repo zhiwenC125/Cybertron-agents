@@ -412,7 +412,7 @@ test('plugin registers native hooks and rejects invalid dispatch visibly', async
     const shellReceipt = JSON.parse((await tools.get('cy_shell').execute({ commands: [['make']] },
       { agent: 'solus-prime', sessionID: 'shell-child', messageID: 'build', id: 'cmd' })).content);
     assert.equal(approvals.at(-1).action, 'cy_shell');
-    assert.equal(shellReceipt.status, 'pass');
+    assert.equal(shellReceipt.status, 'pass', JSON.stringify(shellReceipt));
     assert.equal(shellReceipt.receipts[0].exit, 0);
     assert.equal(existsSync(path.join(project, 'build')), false);
     const receiptEvent = readFileSync(shellPlan.events_path, 'utf8').trim().split('\n')

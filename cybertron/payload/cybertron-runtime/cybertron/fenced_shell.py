@@ -115,14 +115,36 @@ def _copy_inputs(project: Path, workspace: Path) -> None:
         raise ShellRejected("project inputs changed while preparing the sandbox")
 
 
+def _resolve_developer_dir() -> Path | None:
+    allowed = {Path("/Library/Developer/CommandLineTools").resolve()}
+    allowed.update(path.resolve() for path in Path("/Applications").glob("Xcode*.app/Contents/Developer"))
+    candidates = [
+        os.environ.get("DEVELOPER_DIR"),
+        "/private/var/select/developer_dir",
+        "/private/var/db/xcode_select_link",
+    ]
+    for raw in candidates:
+        if not raw:
+            continue
+        candidate = Path(raw).resolve()
+        if candidate.is_dir() and (candidate in allowed or any(root in candidate.parents for root in allowed)):
+            return candidate
+    return None
+
+
 def _profile(scratch: Path, writable: list[Path]) -> str:
     toolchains = [Path(path) for path in _SYSTEM_READ]
     for prefix in (Path("/opt/homebrew"), Path("/usr/local")):
         toolchains.extend(prefix / name for name in ("bin", "Cellar", "opt", "lib", "include", "share"))
         toolchains.append(prefix / "Library" / "Homebrew")
         toolchains.extend((prefix / "etc").glob("openssl*"))
-    toolchains.extend(Path("/Applications").glob("Xcode*.app/Contents/Developer"))
-    read_paths = {path.resolve() for path in toolchains if path.exists()} | {scratch}
+    toolchains.extend(Path("/Applications").glob("Xcode*.app/Contents"))
+    read_paths: set[Path] = {scratch}
+    for path in toolchains:
+        if path.is_symlink() or path.exists():
+            read_paths.add(path)
+        if path.exists():
+            read_paths.add(path.resolve())
     # Allow looking up ancestors, without granting reads of their contents.
     parents = {parent for path in read_paths for parent in path.parents}
     quote = lambda value: json.dumps(str(value), ensure_ascii=False)
@@ -241,9 +263,8 @@ def run_fenced_shell(project: Path, role: str, commands: object, cwd: str = ".",
             "CARGO_HOME": str(temp / "cargo-home"), "npm_config_cache": str(temp / "npm-cache"),
             "CARGO_TARGET_DIR": str(workspace / "target"), "LANG": "C",
         }
-        developer_dir = Path("/private/var/select/developer_dir").resolve()
-        if (developer_dir == Path("/Library/Developer/CommandLineTools")
-                or developer_dir in Path("/Applications").glob("Xcode*.app/Contents/Developer")):
+        developer_dir = _resolve_developer_dir()
+        if developer_dir is not None:
             env["DEVELOPER_DIR"] = str(developer_dir)
         input_sha256 = _source_digest(workspace)
         profile = _profile(scratch, writable)
