@@ -30,6 +30,7 @@ _SYSTEM_BIN = ("/opt/homebrew/bin", "/opt/homebrew/opt/llvm/bin", "/usr/local/bi
 _SYSTEM_READ = (
     "/usr/bin", "/bin", "/usr/lib", "/usr/share", "/System/Library", "/Library/Developer/CommandLineTools",
     "/Library/Frameworks/Python.framework", "/private/var/db/xcode_select_link", "/private/var/select",
+    "/Library/Preferences/com.apple.dt.Xcode.plist",
     "/private/etc/localtime", "/private/etc/passwd", "/private/etc/group",
 )
 _BUILD_DIRS = frozenset({"build", "dist", "target"})
@@ -230,7 +231,11 @@ def run_fenced_shell(project: Path, role: str, commands: object, cwd: str = ".",
     cwd = _normalize_cwd(project, cwd)
     if sys.platform != "darwin" or not Path("/usr/bin/sandbox-exec").is_file():
         raise ShellRejected("cy_shell requires the macOS sandbox-exec runner")
-    search_path = os.pathsep.join(_SYSTEM_BIN)
+    developer_dir = _resolve_developer_dir()
+    bin_dirs = list(_SYSTEM_BIN)
+    if developer_dir is not None and (developer_dir / "usr" / "bin").is_dir():
+        bin_dirs.insert(0, str(developer_dir / "usr" / "bin"))
+    search_path = os.pathsep.join(bin_dirs)
     executables = [shutil.which(argv[0], path=search_path) for argv in commands]
     installed = [
         " ".join(prefix)
@@ -263,7 +268,6 @@ def run_fenced_shell(project: Path, role: str, commands: object, cwd: str = ".",
             "CARGO_HOME": str(temp / "cargo-home"), "npm_config_cache": str(temp / "npm-cache"),
             "CARGO_TARGET_DIR": str(workspace / "target"), "LANG": "C",
         }
-        developer_dir = _resolve_developer_dir()
         if developer_dir is not None:
             env["DEVELOPER_DIR"] = str(developer_dir)
         input_sha256 = _source_digest(workspace)
